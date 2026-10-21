@@ -4,7 +4,6 @@ import 'dart:math';
 import 'dart:typed_data';
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter/foundation.dart' show kIsWeb, ValueNotifier;
-import 'package:http/http.dart' as http;
 import 'package:image/image.dart' as img;
 import 'package:path_provider/path_provider.dart';
 import 'video_thumbnail_manager.dart';
@@ -102,10 +101,23 @@ class EphemeralMediaService {
 
   /// Global map tracking live media upload progress per message ID (0.0 to 1.0)
   static final Map<String, ValueNotifier<double>> uploadProgress = {};
+  /// Global map tracking live media download progress per message ID (0.0 to 1.0)
+  static final Map<String, ValueNotifier<double>> downloadProgress = {};
   static final Set<String> _cancelledUploads = {};
 
   static ValueNotifier<double> getUploadProgressNotifier(String messageId) {
     return uploadProgress.putIfAbsent(messageId, () => ValueNotifier<double>(0.0));
+  }
+
+  static ValueNotifier<double> getDownloadProgressNotifier(String messageId) {
+    return downloadProgress.putIfAbsent(messageId, () => ValueNotifier<double>(0.0));
+  }
+
+  static ValueNotifier<double> getTransferProgressNotifier(String messageId) {
+    if (uploadProgress.containsKey(messageId)) {
+      return uploadProgress[messageId]!;
+    }
+    return downloadProgress.putIfAbsent(messageId, () => ValueNotifier<double>(0.0));
   }
 
   static bool isUploadCancelled(String messageId) => _cancelledUploads.contains(messageId);
@@ -113,11 +125,13 @@ class EphemeralMediaService {
   static void cancelUpload(String messageId) {
     _cancelledUploads.add(messageId);
     uploadProgress.remove(messageId);
+    downloadProgress.remove(messageId);
   }
 
   static void cleanupUpload(String messageId) {
     _cancelledUploads.remove(messageId);
     uploadProgress.remove(messageId);
+    downloadProgress.remove(messageId);
   }
 
   /// Retrieves or initializes the private app-only media storage directory.
@@ -427,25 +441,27 @@ class EphemeralMediaService {
         request.headers.set(HttpHeaders.userAgentHeader, 'MineMessenger/1.0');
         request.contentLength = encryptedBytes.length;
 
-        final total = encryptedBytes.length;
-        const chunkSize = 32 * 1024;
-        int sent = 0;
+        Stream<List<int>> streamData() async* {
+          final total = encryptedBytes.length;
+          const chunkSize = 64 * 1024; // 64 KB chunks: optimal socket pipeline streaming
+          int sent = 0;
 
-        for (int i = 0; i < total; i += chunkSize) {
-          if (messageId != null && isUploadCancelled(messageId)) {
-            request.abort();
-            throw Exception('Upload cancelled');
-          }
-          final end = (i + chunkSize < total) ? i + chunkSize : total;
-          request.add(encryptedBytes.sublist(i, end));
-          await request.flush();
-          sent = end;
-          if (total > 0) {
-            onProgress?.call((sent / total).clamp(0.0, 1.0));
+          for (int i = 0; i < total; i += chunkSize) {
+            if (messageId != null && isUploadCancelled(messageId)) {
+              throw Exception('Upload cancelled');
+            }
+            final end = (i + chunkSize < total) ? i + chunkSize : total;
+            yield Uint8List.sublistView(encryptedBytes, i, end);
+            sent = end;
+            if (total > 0) {
+              onProgress?.call((sent / total).clamp(0.0, 1.0));
+            }
           }
         }
 
-        final response = await request.close().timeout(const Duration(seconds: 35));
+        await request.addStream(streamData());
+
+        final response = await request.close().timeout(const Duration(seconds: 60));
         final responseBody = await utf8.decoder.bind(response).join();
 
         if (response.statusCode == 201 || response.statusCode == 200) {
@@ -479,25 +495,27 @@ class EphemeralMediaService {
         request.headers.set(HttpHeaders.userAgentHeader, 'MineMessenger/1.0');
         request.contentLength = encryptedBytes.length;
 
-        final total = encryptedBytes.length;
-        const chunkSize = 32 * 1024;
-        int sent = 0;
+        Stream<List<int>> streamDataSecondary() async* {
+          final total = encryptedBytes.length;
+          const chunkSize = 64 * 1024;
+          int sent = 0;
 
-        for (int i = 0; i < total; i += chunkSize) {
-          if (messageId != null && isUploadCancelled(messageId)) {
-            request.abort();
-            throw Exception('Upload cancelled');
-          }
-          final end = (i + chunkSize < total) ? i + chunkSize : total;
-          request.add(encryptedBytes.sublist(i, end));
-          await request.flush();
-          sent = end;
-          if (total > 0) {
-            onProgress?.call((sent / total).clamp(0.0, 1.0));
+          for (int i = 0; i < total; i += chunkSize) {
+            if (messageId != null && isUploadCancelled(messageId)) {
+              throw Exception('Upload cancelled');
+            }
+            final end = (i + chunkSize < total) ? i + chunkSize : total;
+            yield Uint8List.sublistView(encryptedBytes, i, end);
+            sent = end;
+            if (total > 0) {
+              onProgress?.call((sent / total).clamp(0.0, 1.0));
+            }
           }
         }
 
-        final response = await request.close().timeout(const Duration(seconds: 35));
+        await request.addStream(streamDataSecondary());
+
+        final response = await request.close().timeout(const Duration(seconds: 60));
         if (response.statusCode == 201 || response.statusCode == 200) {
           return 'https://filebin.net/$binId/$fileName';
         }
@@ -554,7 +572,7 @@ class EphemeralMediaService {
     }
 
     // 6. Not in local storage -> Download over network and decrypt
-    final bytes = await downloadAndDecrypt(payload);
+    final bytes = await downloadAndDecrypt(payload, messageId: messageId);
 
     // 7. Store in RAM and persist to private app disk storage so it never downloads again
     if (payload.mediaKeyBase64.isNotEmpty) {
@@ -573,7 +591,11 @@ class EphemeralMediaService {
   }
 
   /// Downloads ciphertext blob and decrypts directly into volatile memory (RAM)
-  Future<Uint8List> downloadAndDecrypt(EphemeralMediaPayload payload) async {
+  Future<Uint8List> downloadAndDecrypt(
+    EphemeralMediaPayload payload, {
+    String? messageId,
+    void Function(double)? onProgress,
+  }) async {
     Uint8List decodeBase64Safe(String str) {
       final normalized = base64.normalize(str);
       try {
@@ -587,23 +609,51 @@ class EphemeralMediaService {
 
     if (payload.inlineCiphertext != null && payload.inlineCiphertext!.isNotEmpty) {
       encryptedData = decodeBase64Safe(payload.inlineCiphertext!);
+      onProgress?.call(1.0);
+      if (messageId != null) {
+        getDownloadProgressNotifier(messageId).value = 1.0;
+      }
     } else if (payload.url.isNotEmpty) {
-      final headers = <String, String>{
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-        'Accept': '*/*',
-      };
-      final response = await http.get(Uri.parse(payload.url), headers: headers).timeout(const Duration(seconds: 45));
-      if (response.statusCode == 200) {
-        final body = response.bodyBytes;
-        if (body.length > 5 && (body[0] == 60 || body[0] == 123)) {
-          final preview = String.fromCharCodes(body.take(100));
-          if (preview.contains('<html') || preview.contains('<!DOCTYPE') || preview.contains('"error"') || preview.contains('BunkerWeb')) {
-            throw Exception('Relay server error: returned HTML webpage instead of encrypted media file');
+      final client = HttpClient()..connectionTimeout = const Duration(seconds: 25);
+      try {
+        final request = await client.getUrl(Uri.parse(payload.url));
+        request.headers.set('User-Agent', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36');
+        request.headers.set('Accept', '*/*');
+        final response = await request.close().timeout(const Duration(seconds: 60));
+
+        if (response.statusCode == 200) {
+          final total = response.contentLength;
+          final builder = BytesBuilder(copy: false);
+          int received = 0;
+
+          await for (final chunk in response) {
+            builder.add(chunk);
+            received += chunk.length;
+            if (total > 0) {
+              final p = (received / total).clamp(0.0, 1.0);
+              onProgress?.call(p);
+              if (messageId != null) {
+                getDownloadProgressNotifier(messageId).value = p;
+              }
+            }
           }
+
+          final body = builder.takeBytes();
+          if (body.length > 5 && (body[0] == 60 || body[0] == 123)) {
+            final preview = String.fromCharCodes(body.take(100));
+            if (preview.contains('<html') || preview.contains('<!DOCTYPE') || preview.contains('"error"') || preview.contains('BunkerWeb')) {
+              throw Exception('Relay server error: returned HTML webpage instead of encrypted media file');
+            }
+          }
+          encryptedData = body;
+          if (messageId != null) {
+            getDownloadProgressNotifier(messageId).value = 1.0;
+          }
+        } else {
+          throw Exception('Failed to download encrypted media (Status: ${response.statusCode})');
         }
-        encryptedData = body;
-      } else {
-        throw Exception('Failed to download encrypted media (Status: ${response.statusCode})');
+      } finally {
+        client.close();
       }
     } else {
       throw Exception('No media source available');

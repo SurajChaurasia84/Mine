@@ -1360,7 +1360,7 @@ class _InlineImageThumbnailState extends State<_InlineImageThumbnail> {
   }
 }
 
-/// WhatsApp-style circular progress bar showing real-time upload progress with cancel 'X'
+/// circular progress bar showing real-time upload progress with cancel 'X'
 class MediaUploadCircularProgressBar extends StatelessWidget {
   final String messageId;
   final VoidCallback? onCancel;
@@ -1375,14 +1375,16 @@ class MediaUploadCircularProgressBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final notifier = EphemeralMediaService.getUploadProgressNotifier(messageId);
+    final notifier = EphemeralMediaService.getTransferProgressNotifier(messageId);
     final innerSize = size * 0.79;
 
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: () {
-        EphemeralMediaService.cancelUpload(messageId);
-        onCancel?.call();
+        if (onCancel != null) {
+          EphemeralMediaService.cancelUpload(messageId);
+          onCancel?.call();
+        }
       },
       child: Container(
         width: size,
@@ -1428,9 +1430,9 @@ class MediaUploadCircularProgressBar extends StatelessWidget {
                     },
                   ),
                 ),
-                // WhatsApp center close 'X' icon (tappable to cancel)
+                // WhatsApp center icon: Close 'X' if cancelable, else downward arrow if downloading
                 Icon(
-                  Icons.close_rounded,
+                  onCancel != null ? Icons.close_rounded : Icons.arrow_downward_rounded,
                   color: Colors.white,
                   size: size * 0.40,
                 ),

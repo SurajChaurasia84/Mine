@@ -1,6 +1,6 @@
 import 'dart:async';
-import 'dart:typed_data';
 import 'dart:ui' show ImageByteFormat;
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
@@ -17,6 +17,10 @@ import '../../../services/media/video_thumbnail_manager.dart';
 class MessageBubble extends StatelessWidget {
   final MessageModel message;
   final bool isMe;
+  final String senderName;
+  final bool showSenderHeader;
+  final ValueListenable<bool>? showTimestampListenable;
+  final VoidCallback? onToggleSave;
   final VoidCallback? onDelete;
   final Function(MessageModel message, Uint8List rawBytes)? onOpenMedia;
   final Function(String messageId)? onReplyTap;
@@ -25,10 +29,17 @@ class MessageBubble extends StatelessWidget {
     super.key,
     required this.message,
     required this.isMe,
+    this.senderName = '',
+    this.showSenderHeader = true,
+    this.showTimestampListenable,
+    this.onToggleSave,
     this.onDelete,
     this.onOpenMedia,
     this.onReplyTap,
   });
+
+  Color get _snapAccent => isMe ? const Color(0xFFFF2D55) : const Color(0xFF00B2FF);
+  String get _displaySender => senderName.isNotEmpty ? senderName.toUpperCase() : (isMe ? 'ME' : 'PARTNER');
 
   @override
   Widget build(BuildContext context) {
@@ -69,78 +80,102 @@ class MessageBubble extends StatelessWidget {
       return _buildInlineMediaBubble(context);
     }
 
-    final bubbleColor = isMe ? MineTheme.outgoingBubble : MineTheme.incomingBubble;
-    final borderRadius = BorderRadius.only(
-      topLeft: const Radius.circular(12),
-      topRight: const Radius.circular(12),
-      bottomLeft: isMe ? const Radius.circular(12) : const Radius.circular(2),
-      bottomRight: isMe ? const Radius.circular(2) : const Radius.circular(12),
-    );
+    final isSaved = message.isSaved;
+    final barColor = _snapAccent;
 
-    final is24 = DateFormatter.is24HourFormat(context);
-    final timeSpacerWidth = isMe ? (is24 ? 58.0 : 70.0) : (is24 ? 42.0 : 50.0);
-
-    return Align(
-      alignment: isMe ? Alignment.centerRight : Alignment.centerLeft,
-      child: GestureDetector(
-        onLongPress: () {
-          if (onDelete != null) {
-            _showDeleteDialog(context);
-          }
-        },
-        child: Container(
-          margin: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
-          constraints: BoxConstraints(
-            maxWidth: MediaQuery.of(context).size.width * 0.82,
-          ),
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-          decoration: BoxDecoration(
-            color: bubbleColor,
-            borderRadius: borderRadius,
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withAlpha(25),
-                blurRadius: 1.5,
-                offset: const Offset(0, 1),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (showSenderHeader)
+          Padding(
+            padding: const EdgeInsets.only(left: 12, right: 12, top: 8, bottom: 2),
+            child: Text(
+              _displaySender,
+              style: TextStyle(
+                color: barColor,
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 0.6,
               ),
-            ],
+            ),
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (message.replyText != null || message.replySenderName != null)
-                _buildQuotedReplyBox(context),
-              Stack(
-                children: [
-                  _buildMessageTextWithSpacer(context, displayContent, timeSpacerWidth),
-                  Positioned(
-                    bottom: 0,
-                    right: 0,
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.center,
+        GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onToggleSave,
+          onLongPress: () {
+            if (onDelete != null) {
+              _showDeleteDialog(context);
+            }
+          },
+          child: Container(
+            width: double.infinity,
+            margin: const EdgeInsets.symmetric(horizontal: 12),
+            padding: const EdgeInsets.only(left: 10, right: 8, top: 2.5, bottom: 2.5),
+            decoration: BoxDecoration(
+              color: isSaved ? const Color(0xFF20252E) : Colors.transparent,
+              border: Border(
+                left: BorderSide(
+                  color: barColor,
+                  width: isSaved ? 4.0 : 2.5,
+                ),
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (message.replyText != null || message.replySenderName != null)
+                  _buildQuotedReplyBox(context),
+                Stack(
+                  children: [
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.end,
                       children: [
-                        Text(
-                          DateFormatter.formatBubbleTime(message.timestamp, context),
-                          style: const TextStyle(
-                            color: MineTheme.textMuted,
-                            fontSize: 11,
-                          ),
+                        Expanded(
+                          child: _buildMessageTextWithSpacer(context, displayContent, 0),
                         ),
                         if (isMe) ...[
-                          const SizedBox(width: 3),
+                          const SizedBox(width: 4),
                           _buildStatusIcon(message.status),
                         ],
                       ],
                     ),
-                  ),
-                ],
-              ),
-            ],
+                    if (showTimestampListenable != null)
+                      Positioned(
+                        right: isMe ? 18 : 0,
+                        bottom: 0,
+                        child: IgnorePointer(
+                          child: ValueListenableBuilder<bool>(
+                            valueListenable: showTimestampListenable!,
+                            builder: (ctx, show, _) {
+                              if (!show) return const SizedBox.shrink();
+                              return Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                                decoration: BoxDecoration(
+                                  color: (isSaved ? const Color(0xFF20252E) : MineTheme.backgroundDark)
+                                      .withAlpha(235),
+                                  borderRadius: BorderRadius.circular(4),
+                                ),
+                                child: Text(
+                                  DateFormatter.formatBubbleTime(message.timestamp, ctx),
+                                  style: const TextStyle(
+                                    color: MineTheme.textMuted,
+                                    fontSize: 10.5,
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
-      ),
+      ],
     );
   }
 
@@ -230,115 +265,109 @@ class MessageBubble extends StatelessWidget {
   }
 
   Widget _buildInlineMediaBubble(BuildContext context) {
-    final bubbleColor = isMe ? MineTheme.outgoingBubble : MineTheme.incomingBubble;
-    final borderRadius = BorderRadius.only(
-      topLeft: const Radius.circular(14),
-      topRight: const Radius.circular(14),
-      bottomLeft: isMe ? const Radius.circular(14) : const Radius.circular(2),
-      bottomRight: isMe ? const Radius.circular(2) : const Radius.circular(14),
-    );
-
     final payload = EphemeralMediaPayload.tryParse(message.decryptedContent ?? '');
     final caption = payload?.caption;
     final hasCaption = caption != null && caption.trim().isNotEmpty;
-    final is24 = DateFormatter.is24HourFormat(context);
-    final timeSpacerWidth = isMe ? (is24 ? 58.0 : 70.0) : (is24 ? 42.0 : 50.0);
+    final isSaved = message.isSaved;
+    final barColor = _snapAccent;
 
-    final bubbleWidth = (MediaQuery.of(context).size.width * 0.70).clamp(235.0, 260.0);
+    final bubbleWidth = (MediaQuery.of(context).size.width * 0.68).clamp(220.0, 260.0);
 
-    return Align(
-      alignment: isMe ? Alignment.centerRight : Alignment.centerLeft,
-      child: GestureDetector(
-        onLongPress: () {
-          if (onDelete != null) {
-            _showDeleteDialog(context);
-          }
-        },
-        child: Container(
-          constraints: BoxConstraints(
-            maxWidth: bubbleWidth + 7.0,
-            minWidth: 165.0 + 7.0,
-          ),
-          margin: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-          decoration: BoxDecoration(
-            color: bubbleColor,
-            borderRadius: borderRadius,
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withAlpha(30),
-                blurRadius: 2,
-                offset: const Offset(0, 1),
-              ),
-            ],
-          ),
-          child: IntrinsicWidth(
-            child: ClipRRect(
-              borderRadius: borderRadius,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (message.replyText != null || message.replySenderName != null)
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(4, 4, 4, 0),
-                      child: _buildQuotedReplyBox(context),
-                    ),
-
-                  // WhatsApp-style thin color border around media
-                  Padding(
-                    padding: EdgeInsets.fromLTRB(3.5, 3.5, 3.5, hasCaption ? 3.0 : 3.5),
-                    child: _InlineMediaContent(
-                      message: message,
-                      payload: payload,
-                      isMe: isMe,
-                      hasCaption: hasCaption,
-                      maxBubbleWidth: bubbleWidth,
-                      onOpenMedia: onOpenMedia,
-                      onDelete: onDelete,
-                    ),
-                  ),
-
-                  // Caption if present
-                  if (hasCaption) ...[
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(8, 4, 8, 5),
-                      child: SizedBox(
-                        width: double.infinity,
-                        child: Stack(
-                          children: [
-                            _buildMessageTextWithSpacer(context, caption, timeSpacerWidth),
-                            Positioned(
-                              bottom: 0,
-                              right: 0,
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                crossAxisAlignment: CrossAxisAlignment.center,
-                                children: [
-                                  Text(
-                                    DateFormatter.formatBubbleTime(message.timestamp, context),
-                                    style: const TextStyle(
-                                      color: MineTheme.textMuted,
-                                      fontSize: 10.5,
-                                    ),
-                                  ),
-                                  if (isMe) ...[
-                                    const SizedBox(width: 3),
-                                    _buildStatusIcon(message.status),
-                                  ],
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ],
-                ],
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (showSenderHeader)
+          Padding(
+            padding: const EdgeInsets.only(left: 12, right: 12, top: 8, bottom: 2),
+            child: Text(
+              _displaySender,
+              style: TextStyle(
+                color: barColor,
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 0.6,
               ),
             ),
           ),
+        GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onToggleSave,
+          onLongPress: () {
+            if (onDelete != null) {
+              _showDeleteDialog(context);
+            }
+          },
+          child: Container(
+            width: double.infinity,
+            margin: const EdgeInsets.symmetric(horizontal: 12),
+            padding: const EdgeInsets.only(left: 10, right: 8, top: 3, bottom: 3),
+            decoration: BoxDecoration(
+              color: isSaved ? const Color(0xFF20252E) : Colors.transparent,
+              border: Border(
+                left: BorderSide(
+                  color: barColor,
+                  width: isSaved ? 4.0 : 2.5,
+                ),
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (message.replyText != null || message.replySenderName != null)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: _buildQuotedReplyBox(context),
+                  ),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(10),
+                        child: _InlineMediaContent(
+                          message: message,
+                          payload: payload,
+                          isMe: isMe,
+                          hasCaption: hasCaption,
+                          maxBubbleWidth: bubbleWidth,
+                          onOpenMedia: onOpenMedia,
+                          onDelete: onDelete,
+                        ),
+                      ),
+                    ),
+                    const Spacer(),
+                    if (showTimestampListenable != null)
+                      ValueListenableBuilder<bool>(
+                        valueListenable: showTimestampListenable!,
+                        builder: (ctx, show, _) {
+                          if (!show) return const SizedBox.shrink();
+                          return Text(
+                            DateFormatter.formatBubbleTime(message.timestamp, ctx),
+                            style: const TextStyle(
+                              color: MineTheme.textMuted,
+                              fontSize: 10.5,
+                            ),
+                          );
+                        },
+                      ),
+                    if (isMe) ...[
+                      const SizedBox(width: 4),
+                      _buildStatusIcon(message.status),
+                    ],
+                  ],
+                ),
+                if (hasCaption) ...[
+                  const SizedBox(height: 5),
+                  _buildMessageTextWithSpacer(context, caption, 0),
+                ],
+              ],
+            ),
+          ),
         ),
-      ),
+      ],
     );
   }
 

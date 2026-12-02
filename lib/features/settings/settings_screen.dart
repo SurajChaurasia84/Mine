@@ -7,6 +7,7 @@ import '../../core/crypto/key_pair_bundle.dart';
 import '../../core/storage/app_database.dart';
 import '../../core/storage/secure_key_store.dart';
 import '../../core/utils/avatar_colors.dart';
+import '../../core/utils/confirm_bottom_sheet.dart';
 import '../../services/auth/app_lock_service.dart';
 import '../../services/connection_manager/connection_manager.dart';
 import '../chat/widgets/emoji_picker_widget.dart';
@@ -151,80 +152,122 @@ class _SettingsScreenState extends State<SettingsScreen> {
       );
     }
 
-    showDialog(
+    showModalBottomSheet(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: MineTheme.surfaceDark,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: const Row(
-          children: [
-            Icon(Icons.edit_rounded, color: MineTheme.accentGreen),
-            SizedBox(width: 10),
-            Text('Edit Your Name', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-          ],
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            const Text(
-              'This name will be shown to people you chat with.',
-              style: TextStyle(fontSize: 13, color: MineTheme.textMuted),
+      isScrollControlled: true,
+      backgroundColor: mineSheetSurfaceColor,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) {
+        final bottomInset = MediaQuery.viewInsetsOf(ctx).bottom;
+        final bottomPadding = MediaQuery.viewPaddingOf(ctx).bottom;
+        return Container(
+          decoration: BoxDecoration(
+            color: mineSheetSurfaceColor,
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+            border: Border(
+              top: BorderSide(color: Colors.white.withAlpha(24), width: 0.8),
             ),
-            const SizedBox(height: 16),
-            TextField(
-              controller: controller,
-              textCapitalization: TextCapitalization.words,
-              autofocus: true,
-              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.white),
-              decoration: InputDecoration(
-                hintText: 'Enter your name',
-                hintStyle: const TextStyle(color: MineTheme.textMuted),
-                filled: true,
-                fillColor: MineTheme.backgroundDark,
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
-                prefixIcon: const Icon(Icons.person_outline_rounded, size: 20, color: MineTheme.textMuted),
-                suffixIcon: IconButton(
-                  icon: const Icon(Icons.emoji_emotions_outlined, color: MineTheme.accentGreen, size: 22),
-                  tooltip: 'Emoji',
-                  onPressed: () => showEmojiPicker(ctx),
+          ),
+          padding: EdgeInsets.fromLTRB(20, 12, 20, 20 + bottomInset + bottomPadding),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(
+                child: Container(
+                  width: 38,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: MineTheme.textMuted.withAlpha(85),
+                    borderRadius: BorderRadius.circular(2),
+                  ),
                 ),
               ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel', style: TextStyle(color: MineTheme.textMuted)),
+              const SizedBox(height: 16),
+              const Row(
+                children: [
+                  Icon(Icons.edit_rounded, color: MineTheme.accentGreen),
+                  SizedBox(width: 10),
+                  Text('Edit Your Name', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: MineTheme.textLight)),
+                ],
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                'This name will be shown to people you chat with.',
+                style: TextStyle(fontSize: 13, color: MineTheme.textMuted),
+              ),
+              const SizedBox(height: 16),
+              TextField(
+                controller: controller,
+                textCapitalization: TextCapitalization.words,
+                autofocus: true,
+                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.white),
+                decoration: InputDecoration(
+                  hintText: 'Enter your name',
+                  hintStyle: const TextStyle(color: MineTheme.textMuted),
+                  filled: true,
+                  fillColor: MineTheme.backgroundDark,
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
+                  prefixIcon: const Icon(Icons.person_outline_rounded, size: 20, color: MineTheme.textMuted),
+                  suffixIcon: IconButton(
+                    icon: const Icon(Icons.emoji_emotions_outlined, color: MineTheme.accentGreen, size: 22),
+                    tooltip: 'Emoji',
+                    onPressed: () => showEmojiPicker(ctx),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 20),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () => Navigator.pop(ctx),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: MineTheme.textLight,
+                        side: BorderSide(color: Colors.white.withAlpha(30)),
+                        padding: const EdgeInsets.symmetric(vertical: 13),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                      ),
+                      child: const Text('Cancel', style: TextStyle(fontWeight: FontWeight.w600)),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: FilledButton(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: MineTheme.primaryTeal,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(vertical: 13),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                      ),
+                      onPressed: () async {
+                        final newName = controller.text.trim();
+                        if (newName.isNotEmpty) {
+                          final keyStore = context.read<SecureKeyStore>();
+                          final connManager = context.read<ConnectionManager>();
+                          await keyStore.setDisplayName(newName);
+                          try {
+                            connManager.updateMyDisplayName(newName);
+                          } catch (_) {}
+                          if (mounted) {
+                            setState(() => _displayName = newName);
+                          }
+                        }
+                        if (ctx.mounted) {
+                          Navigator.pop(ctx);
+                        }
+                      },
+                      child: const Text('Save', style: TextStyle(fontWeight: FontWeight.w600)),
+                    ),
+                  ),
+                ],
+              ),
+            ],
           ),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: MineTheme.primaryTeal,
-              foregroundColor: Colors.white,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-            ),
-            onPressed: () async {
-              final newName = controller.text.trim();
-              if (newName.isNotEmpty) {
-                final keyStore = context.read<SecureKeyStore>();
-                final connManager = context.read<ConnectionManager>();
-                await keyStore.setDisplayName(newName);
-                try {
-                  connManager.updateMyDisplayName(newName);
-                } catch (_) {}
-                if (mounted) {
-                  setState(() => _displayName = newName);
-                }
-              }
-              if (ctx.mounted) {
-                Navigator.pop(ctx);
-              }
-            },
-            child: const Text('Save'),
-          ),
-        ],
-      ),
+        );
+      },
     );
   }
 
@@ -232,94 +275,136 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final controller = TextEditingController(text: _passcode);
     String? dialogError;
 
-    showDialog(
+    showModalBottomSheet(
       context: context,
+      isScrollControlled: true,
+      backgroundColor: mineSheetSurfaceColor,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => AlertDialog(
-          backgroundColor: MineTheme.surfaceDark,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-          title: const Row(
-            children: [
-              Icon(Icons.lock_reset_rounded, color: MineTheme.accentGreen),
-              SizedBox(width: 10),
-              Text('Change Passcode', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-            ],
-          ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const Text(
-                'Enter a 6-digit numeric passcode for contact verification.',
-                style: TextStyle(fontSize: 13, color: MineTheme.textMuted),
+        builder: (ctx, setDialogState) {
+          final bottomInset = MediaQuery.viewInsetsOf(ctx).bottom;
+          final bottomPadding = MediaQuery.viewPaddingOf(ctx).bottom;
+          return Container(
+            decoration: BoxDecoration(
+              color: mineSheetSurfaceColor,
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+              border: Border(
+                top: BorderSide(color: Colors.white.withAlpha(24), width: 0.8),
               ),
-              const SizedBox(height: 16),
-              TextField(
-                controller: controller,
-                keyboardType: TextInputType.number,
-                maxLength: 6,
-                autofocus: true,
-                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                style: const TextStyle(fontSize: 22, letterSpacing: 6.0, fontWeight: FontWeight.bold),
-                decoration: InputDecoration(
-                  counterText: '',
-                  hintText: '123456',
-                  hintStyle: const TextStyle(color: MineTheme.textMuted, letterSpacing: 6.0),
-                  filled: true,
-                  fillColor: MineTheme.backgroundDark,
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
-                  prefixIcon: const Icon(Icons.lock_outline_rounded, size: 20, color: MineTheme.accentGreen),
+            ),
+            padding: EdgeInsets.fromLTRB(20, 12, 20, 20 + bottomInset + bottomPadding),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Center(
+                  child: Container(
+                    width: 38,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: MineTheme.textMuted.withAlpha(85),
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
                 ),
-              ),
-              if (dialogError != null) ...[
-                const SizedBox(height: 8),
-                Text(
-                  dialogError!,
-                  style: const TextStyle(color: Colors.redAccent, fontSize: 12),
+                const SizedBox(height: 16),
+                const Row(
+                  children: [
+                    Icon(Icons.lock_reset_rounded, color: MineTheme.accentGreen),
+                    SizedBox(width: 10),
+                    Text('Change Passcode', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: MineTheme.textLight)),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                const Text(
+                  'Enter a 6-digit passcode for contact verification.',
+                  style: TextStyle(fontSize: 13, color: MineTheme.textMuted),
+                ),
+                const SizedBox(height: 16),
+                TextField(
+                  controller: controller,
+                  keyboardType: TextInputType.number,
+                  maxLength: 6,
+                  autofocus: true,
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  style: const TextStyle(fontSize: 22, letterSpacing: 6.0, fontWeight: FontWeight.bold, color: Colors.white),
+                  decoration: InputDecoration(
+                    counterText: '',
+                    hintText: '123456',
+                    hintStyle: const TextStyle(color: MineTheme.textMuted, letterSpacing: 6.0),
+                    filled: true,
+                    fillColor: MineTheme.backgroundDark,
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
+                    prefixIcon: const Icon(Icons.lock_outline_rounded, size: 20, color: MineTheme.accentGreen),
+                  ),
+                ),
+                if (dialogError != null) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    dialogError!,
+                    style: const TextStyle(color: Colors.redAccent, fontSize: 12),
+                  ),
+                ],
+                const SizedBox(height: 20),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: () => Navigator.pop(ctx),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: MineTheme.textLight,
+                          side: BorderSide(color: Colors.white.withAlpha(30)),
+                          padding: const EdgeInsets.symmetric(vertical: 13),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                        ),
+                        child: const Text('Cancel', style: TextStyle(fontWeight: FontWeight.w600)),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: FilledButton(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: MineTheme.primaryTeal,
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(vertical: 13),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                        ),
+                        onPressed: () async {
+                          final newCode = controller.text.trim();
+                          if (!RegExp(r'^\d{6}$').hasMatch(newCode)) {
+                            setDialogState(() => dialogError = 'Passcode must be exactly 6 digits');
+                            return;
+                          }
+                          final keyStore = context.read<SecureKeyStore>();
+                          final connManager = context.read<ConnectionManager>();
+                          await keyStore.setPasscode(newCode);
+                          try {
+                            connManager.publishEncryptedDirectoryCard();
+                          } catch (_) {}
+                          if (ctx.mounted) {
+                            Navigator.pop(ctx);
+                          }
+                          if (mounted) {
+                            setState(() => _passcode = newCode);
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text('Passcode updated successfully!'),
+                                behavior: SnackBarBehavior.floating,
+                              ),
+                            );
+                          }
+                        },
+                        child: const Text('Save', style: TextStyle(fontWeight: FontWeight.w600)),
+                      ),
+                    ),
+                  ],
                 ),
               ],
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Cancel', style: TextStyle(color: MineTheme.textMuted)),
             ),
-            FilledButton(
-              style: FilledButton.styleFrom(
-                backgroundColor: MineTheme.primaryTeal,
-                foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-              ),
-              onPressed: () async {
-                final newCode = controller.text.trim();
-                if (!RegExp(r'^\d{6}$').hasMatch(newCode)) {
-                  setDialogState(() => dialogError = 'Passcode must be exactly 6 digits');
-                  return;
-                }
-                final keyStore = context.read<SecureKeyStore>();
-                final connManager = context.read<ConnectionManager>();
-                await keyStore.setPasscode(newCode);
-                try {
-                  connManager.publishEncryptedDirectoryCard();
-                } catch (_) {}
-                if (ctx.mounted) {
-                  Navigator.pop(ctx);
-                }
-                if (mounted) {
-                  setState(() => _passcode = newCode);
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('Passcode updated successfully!'),
-                      behavior: SnackBarBehavior.floating,
-                    ),
-                  );
-                }
-              },
-              child: const Text('Save'),
-            ),
-          ],
-        ),
+          );
+        },
       ),
     );
   }
@@ -349,47 +434,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
-  void _confirmWipeData() {
+  Future<void> _confirmWipeData() async {
     final appDb = context.read<AppDatabase>();
     final keyStore = context.read<SecureKeyStore>();
 
-    showDialog(
+    final confirmed = await showMineConfirmSheet(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: MineTheme.surfaceDark,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: const Row(
-          children: [
-            Icon(Icons.warning_amber_rounded, color: Colors.redAccent),
-            SizedBox(width: 8),
-            Text('Confirm Reset?'),
-          ],
-        ),
-        content: const Text(
-          'Are you sure you want to delete all chats, contacts, and reset the app? This cannot be undone.',
-          style: TextStyle(color: MineTheme.textLight, fontSize: 14, height: 1.4),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel', style: TextStyle(color: MineTheme.textMuted)),
-          ),
-          FilledButton(
-            onPressed: () async {
-              Navigator.pop(ctx);
-              await appDb.wipeDatabase();
-              await keyStore.clearIdentity();
-              SystemNavigator.pop();
-            },
-            style: FilledButton.styleFrom(
-              backgroundColor: Colors.redAccent,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-            ),
-            child: const Text('Confirm & Reset'),
-          ),
-        ],
-      ),
+      title: 'Confirm Reset?',
+      message: 'Are you sure you want to delete all chats, contacts, and reset the app? This cannot be undone.',
+      confirmLabel: 'Confirm & Reset',
+      icon: Icons.warning_amber_rounded,
     );
+    if (!confirmed) return;
+    await appDb.wipeDatabase();
+    await keyStore.clearIdentity();
+    SystemNavigator.pop();
   }
 
   @override

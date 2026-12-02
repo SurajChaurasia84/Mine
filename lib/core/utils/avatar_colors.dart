@@ -41,6 +41,8 @@ class UserAvatar extends StatelessWidget {
   final double radius;
   final double? fontSize;
   final double? iconSize;
+  final bool isOnline;
+  final Color badgeBorderColor;
 
   const UserAvatar({
     super.key,
@@ -49,6 +51,8 @@ class UserAvatar extends StatelessWidget {
     this.radius = 24,
     this.fontSize,
     this.iconSize,
+    this.isOnline = false,
+    this.badgeBorderColor = const Color(0xFF0B1014),
   });
 
   @override
@@ -98,10 +102,36 @@ class UserAvatar extends StatelessWidget {
       }
     }
 
-    return CircleAvatar(
+    final avatar = CircleAvatar(
       radius: radius,
       backgroundColor: colors.background,
       child: child,
+    );
+
+    if (!isOnline) return avatar;
+
+    final badgeSize = (radius * 0.68).clamp(12.0, 18.0);
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        avatar,
+        Positioned(
+          right: -1,
+          bottom: -1,
+          child: Container(
+            width: badgeSize,
+            height: badgeSize,
+            decoration: BoxDecoration(
+              color: const Color(0xFF25D366),
+              shape: BoxShape.circle,
+              border: Border.all(
+                color: badgeBorderColor,
+                width: 2.5,
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

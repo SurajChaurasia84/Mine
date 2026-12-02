@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../../app/theme.dart';
 import '../../core/crypto/key_pair_bundle.dart';
 import '../../core/utils/avatar_colors.dart';
+import '../../core/utils/confirm_bottom_sheet.dart';
 import '../../core/utils/date_formatter.dart';
 import '../../data/models/contact_model.dart';
 import '../../data/models/conversation_model.dart';
@@ -676,92 +677,52 @@ class _ChatListScreenState extends State<ChatListScreen> {
     );
   }
 
-  void _confirmClearChat(ConversationModel conv) {
-    showDialog(
+  Future<void> _confirmClearChat(ConversationModel conv) async {
+    final confirmed = await showMineConfirmSheet(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: MineTheme.surfaceDark,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: const Text(
-          'Clear this chat?',
-          style: TextStyle(color: MineTheme.textLight, fontWeight: FontWeight.bold, fontSize: 18),
-        ),
-        content: const Text(
-          'Are you sure you want to clear all messages in this chat? This cannot be undone.',
-          style: TextStyle(color: MineTheme.textMuted, fontSize: 14),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel', style: TextStyle(color: MineTheme.textMuted)),
-          ),
-          FilledButton(
-            onPressed: () async {
-              Navigator.pop(ctx);
-              final chatRepo = context.read<ChatRepository>();
-              final connManager = context.read<ConnectionManager>();
-              final msgs = await chatRepo.getMessages(conv.id);
-              await connManager.ephemeralMediaService.deleteMessagesMedia(msgs);
-              await chatRepo.deleteConversation(conv.id);
-              _snippetCache.remove(conv.id);
-              _statusCache.remove(conv.id);
-              _isMeCache.remove(conv.id);
-              _unreadCache.remove(conv.id);
-              _cachedConversations.removeWhere((c) => c.id == conv.id);
-              _loadConversations();
-            },
-            style: FilledButton.styleFrom(backgroundColor: Colors.redAccent),
-            child: const Text('Clear Chat'),
-          ),
-        ],
-      ),
+      title: 'Clear this chat?',
+      message: 'Are you sure you want to clear all messages in this chat? This cannot be undone.',
+      confirmLabel: 'Clear Chat',
+      icon: Icons.cleaning_services_outlined,
     );
+    if (!confirmed || !mounted) return;
+    final chatRepo = context.read<ChatRepository>();
+    final connManager = context.read<ConnectionManager>();
+    final msgs = await chatRepo.getMessages(conv.id);
+    await connManager.ephemeralMediaService.deleteMessagesMedia(msgs);
+    await chatRepo.deleteConversation(conv.id);
+    _snippetCache.remove(conv.id);
+    _statusCache.remove(conv.id);
+    _isMeCache.remove(conv.id);
+    _unreadCache.remove(conv.id);
+    _cachedConversations.removeWhere((c) => c.id == conv.id);
+    _loadConversations();
   }
 
-  void _confirmDeleteContact(ContactModel contact) {
-    showDialog(
+  Future<void> _confirmDeleteContact(ContactModel contact) async {
+    final confirmed = await showMineConfirmSheet(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: MineTheme.surfaceDark,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: Text(
-          'Delete ${contact.nickname}?',
-          style: const TextStyle(color: MineTheme.textLight, fontWeight: FontWeight.bold, fontSize: 18),
-        ),
-        content: const Text(
-          'This will delete the contact and all associated chat messages from your device.',
-          style: TextStyle(color: MineTheme.textMuted, fontSize: 14),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel', style: TextStyle(color: MineTheme.textMuted)),
-          ),
-          FilledButton(
-            onPressed: () async {
-              Navigator.pop(ctx);
-              final chatRepo = context.read<ChatRepository>();
-              final connManager = context.read<ConnectionManager>();
-              final contactRepo = context.read<ContactRepository>();
-              final conv = await chatRepo.getOrCreateConversation(contact.id);
-              final msgs = await chatRepo.getMessages(conv.id);
-              await connManager.ephemeralMediaService.deleteMessagesMedia(msgs);
-              await contactRepo.deleteContact(contact.id);
-              _snippetCache.remove(conv.id);
-              _statusCache.remove(conv.id);
-              _isMeCache.remove(conv.id);
-              _unreadCache.remove(conv.id);
-              _cachedConversations.removeWhere((c) => c.id == conv.id || c.contact?.id == contact.id);
-              if (mounted) {
-                _loadConversations();
-              }
-            },
-            style: FilledButton.styleFrom(backgroundColor: Colors.redAccent),
-            child: const Text('Delete'),
-          ),
-        ],
-      ),
+      title: 'Delete ${contact.nickname}?',
+      message: 'This will delete the contact and all associated chat messages from your device.',
+      confirmLabel: 'Delete',
+      icon: Icons.delete_outline_rounded,
     );
+    if (!confirmed || !mounted) return;
+    final chatRepo = context.read<ChatRepository>();
+    final connManager = context.read<ConnectionManager>();
+    final contactRepo = context.read<ContactRepository>();
+    final conv = await chatRepo.getOrCreateConversation(contact.id);
+    final msgs = await chatRepo.getMessages(conv.id);
+    await connManager.ephemeralMediaService.deleteMessagesMedia(msgs);
+    await contactRepo.deleteContact(contact.id);
+    _snippetCache.remove(conv.id);
+    _statusCache.remove(conv.id);
+    _isMeCache.remove(conv.id);
+    _unreadCache.remove(conv.id);
+    _cachedConversations.removeWhere((c) => c.id == conv.id || c.contact?.id == contact.id);
+    if (mounted) {
+      _loadConversations();
+    }
   }
 
   Widget _buildEmptyState() {

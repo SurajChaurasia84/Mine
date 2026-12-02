@@ -6,6 +6,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 import '../../app/theme.dart';
 import '../../core/utils/avatar_colors.dart';
+import '../../core/utils/confirm_bottom_sheet.dart';
 import '../../core/utils/date_formatter.dart';
 import '../../data/models/contact_model.dart';
 import '../../data/models/conversation_model.dart';
@@ -706,74 +707,35 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> with Wi
     });
   }
 
-  void _confirmClearChat() {
-    showDialog(
+  Future<void> _confirmClearChat() async {
+    final confirmed = await showMineConfirmSheet(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: MineTheme.surfaceDark,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: const Text(
-          'Clear chat?',
-          style: TextStyle(color: MineTheme.textLight, fontWeight: FontWeight.bold, fontSize: 18),
-        ),
-        content: const Text(
-          'Are you sure you want to clear all messages in this chat? This cannot be undone.',
-          style: TextStyle(color: MineTheme.textMuted, fontSize: 14),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel', style: TextStyle(color: MineTheme.textMuted)),
-          ),
-          FilledButton(
-            onPressed: () async {
-              Navigator.pop(ctx);
-              await _clearChat();
-            },
-            style: FilledButton.styleFrom(backgroundColor: Colors.redAccent),
-            child: const Text('Clear Chat'),
-          ),
-        ],
-      ),
+      title: 'Clear chat?',
+      message: 'Are you sure you want to clear all messages in this chat? This cannot be undone.',
+      confirmLabel: 'Clear Chat',
+      icon: Icons.cleaning_services_outlined,
     );
+    if (confirmed && mounted) {
+      await _clearChat();
+    }
   }
 
-  void _confirmDeleteContact() {
-    showDialog(
+  Future<void> _confirmDeleteContact() async {
+    final confirmed = await showMineConfirmSheet(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: MineTheme.surfaceDark,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: Text(
-          'Delete ${_currentContact.nickname}?',
-          style: const TextStyle(color: MineTheme.textLight, fontWeight: FontWeight.bold, fontSize: 18),
-        ),
-        content: const Text(
-          'This will delete the contact and all chat messages from your device.',
-          style: TextStyle(color: MineTheme.textMuted, fontSize: 14),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel', style: TextStyle(color: MineTheme.textMuted)),
-          ),
-          FilledButton(
-            onPressed: () async {
-              Navigator.pop(ctx);
-              final connManager = context.read<ConnectionManager>();
-              final contactRepo = context.read<ContactRepository>();
-              await connManager.ephemeralMediaService.deleteMessagesMedia(_messages);
-              await contactRepo.deleteContact(_currentContact.id);
-              if (mounted) {
-                Navigator.pop(context);
-              }
-            },
-            style: FilledButton.styleFrom(backgroundColor: Colors.redAccent),
-            child: const Text('Delete'),
-          ),
-        ],
-      ),
+      title: 'Delete ${_currentContact.nickname}?',
+      message: 'This will delete the contact and all chat messages from your device.',
+      confirmLabel: 'Delete',
+      icon: Icons.delete_outline_rounded,
     );
+    if (!confirmed || !mounted) return;
+    final connManager = context.read<ConnectionManager>();
+    final contactRepo = context.read<ContactRepository>();
+    await connManager.ephemeralMediaService.deleteMessagesMedia(_messages);
+    await contactRepo.deleteContact(_currentContact.id);
+    if (mounted) {
+      Navigator.pop(context);
+    }
   }
 
   @override
@@ -818,17 +780,15 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> with Wi
             icon: const Icon(Icons.more_vert, color: MineTheme.textLight),
             onSelected: (value) async {
               if (value == 'edit_nickname') {
-                showDialog(
+                NicknameEditDialog.show(
                   context: context,
-                  builder: (_) => NicknameEditDialog(
-                    contact: _currentContact,
-                    contactRepository: context.read<ContactRepository>(),
-                    onNicknameUpdated: (newName) {
-                      setState(() {
-                        _currentContact = _currentContact.copyWith(nickname: newName);
-                      });
-                    },
-                  ),
+                  contact: _currentContact,
+                  contactRepository: context.read<ContactRepository>(),
+                  onNicknameUpdated: (newName) {
+                    setState(() {
+                      _currentContact = _currentContact.copyWith(nickname: newName);
+                    });
+                  },
                 );
               } else if (value == 'clear_chat') {
                 _confirmClearChat();

@@ -34,6 +34,7 @@ class MessageModel {
   String? replySenderName;
   String? replyText;
   String? replyMediaType;
+  bool isSaved;
 
   MessageModel({
     required this.id,
@@ -51,6 +52,7 @@ class MessageModel {
     this.replySenderName,
     this.replyText,
     this.replyMediaType,
+    this.isSaved = false,
   });
 
   MessageModel copyWith({
@@ -69,6 +71,7 @@ class MessageModel {
     String? replySenderName,
     String? replyText,
     String? replyMediaType,
+    bool? isSaved,
   }) {
     return MessageModel(
       id: id ?? this.id,
@@ -86,6 +89,7 @@ class MessageModel {
       replySenderName: replySenderName ?? this.replySenderName,
       replyText: replyText ?? this.replyText,
       replyMediaType: replyMediaType ?? this.replyMediaType,
+      isSaved: isSaved ?? this.isSaved,
     );
   }
 

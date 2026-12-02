@@ -12,6 +12,7 @@ import '../../data/models/message_model.dart';
 import '../../data/repositories/chat_repository.dart';
 import '../../data/repositories/contact_repository.dart';
 import '../../services/connection_manager/connection_manager.dart';
+import '../../services/connection_manager/peer_connection_state.dart';
 import '../../services/media/ephemeral_media_service.dart';
 import '../../services/media/video_thumbnail_manager.dart';
 import '../../services/signaling/signaling_client.dart';
@@ -528,6 +529,7 @@ class _ChatListScreenState extends State<ChatListScreen> {
                                   leading: UserAvatar(
                                     nameOrId: contact.nickname.isNotEmpty ? contact.nickname : contact.id,
                                     radius: 25,
+                                    isOnline: connManager.getPeerState(contact.peerDeviceId) == PeerConnectionState.online,
                                   ),
                                   title: Text(
                                     contact.nickname,

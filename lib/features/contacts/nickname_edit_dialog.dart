@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../app/theme.dart';
+import '../../core/utils/confirm_bottom_sheet.dart';
 import '../../data/models/contact_model.dart';
 import '../../data/repositories/contact_repository.dart';
 import '../chat/widgets/emoji_picker_widget.dart';
@@ -15,6 +16,27 @@ class NicknameEditDialog extends StatefulWidget {
     required this.contactRepository,
     required this.onNicknameUpdated,
   });
+
+  static Future<void> show({
+    required BuildContext context,
+    required ContactModel contact,
+    required ContactRepository contactRepository,
+    required Function(String newNickname) onNicknameUpdated,
+  }) {
+    return showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: mineSheetSurfaceColor,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (_) => NicknameEditDialog(
+        contact: contact,
+        contactRepository: contactRepository,
+        onNicknameUpdated: onNicknameUpdated,
+      ),
+    );
+  }
 
   @override
   State<NicknameEditDialog> createState() => _NicknameEditDialogState();
@@ -109,20 +131,44 @@ class _NicknameEditDialogState extends State<NicknameEditDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      backgroundColor: MineTheme.surfaceDark,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      title: const Row(
-        children: [
-          Icon(Icons.badge_outlined, color: MineTheme.primaryTeal),
-          SizedBox(width: 10),
-          Text('Edit Nickname', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-        ],
+    final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
+    final bottomPadding = MediaQuery.viewPaddingOf(context).bottom;
+
+    return Container(
+      decoration: BoxDecoration(
+        color: mineSheetSurfaceColor,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+        border: Border(
+          top: BorderSide(color: Colors.white.withAlpha(24), width: 0.8),
+        ),
       ),
-      content: Column(
+      padding: EdgeInsets.fromLTRB(20, 12, 20, 20 + bottomInset + bottomPadding),
+      child: Column(
         mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          Center(
+            child: Container(
+              width: 38,
+              height: 4,
+              decoration: BoxDecoration(
+                color: MineTheme.textMuted.withAlpha(85),
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+          const Row(
+            children: [
+              Icon(Icons.badge_outlined, color: MineTheme.primaryTeal),
+              SizedBox(width: 10),
+              Text(
+                'Edit Nickname',
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: MineTheme.textLight),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
           TextField(
             controller: _controller,
             textCapitalization: TextCapitalization.words,
@@ -140,32 +186,47 @@ class _NicknameEditDialogState extends State<NicknameEditDialog> {
                 onPressed: _showEmojiPicker,
               ),
               border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(10),
+                borderRadius: BorderRadius.circular(14),
                 borderSide: BorderSide.none,
               ),
             ),
           ),
           if (_error != null) ...[
-            const SizedBox(height: 6),
+            const SizedBox(height: 8),
             Text(_error!, style: const TextStyle(color: Colors.redAccent, fontSize: 12)),
           ],
+          const SizedBox(height: 20),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: () => Navigator.pop(context),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: MineTheme.textLight,
+                    side: BorderSide(color: Colors.white.withAlpha(30)),
+                    padding: const EdgeInsets.symmetric(vertical: 13),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                  ),
+                  child: const Text('Cancel', style: TextStyle(fontWeight: FontWeight.w600)),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: FilledButton(
+                  onPressed: _save,
+                  style: FilledButton.styleFrom(
+                    backgroundColor: MineTheme.primaryTeal,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 13),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                  ),
+                  child: const Text('Save', style: TextStyle(fontWeight: FontWeight.w600)),
+                ),
+              ),
+            ],
+          ),
         ],
       ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Cancel', style: TextStyle(color: MineTheme.textMuted)),
-        ),
-        FilledButton(
-          onPressed: _save,
-          style: FilledButton.styleFrom(
-            backgroundColor: MineTheme.primaryTeal,
-            foregroundColor: Colors.white,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-          ),
-          child: const Text('Save'),
-        ),
-      ],
     );
   }
 }

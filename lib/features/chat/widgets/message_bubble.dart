@@ -8,6 +8,7 @@ import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:video_player/video_player.dart';
 import '../../../app/theme.dart';
+import '../../../core/utils/confirm_bottom_sheet.dart';
 import '../../../core/utils/date_formatter.dart';
 import '../../../data/models/message_model.dart';
 import '../../../services/connection_manager/connection_manager.dart';
@@ -144,18 +145,26 @@ class MessageBubble extends StatelessWidget {
                     if (showTimestampListenable != null)
                       Positioned(
                         right: isMe ? 18 : 0,
-                        bottom: 0,
+                        top: 0,
                         child: IgnorePointer(
                           child: ValueListenableBuilder<bool>(
                             valueListenable: showTimestampListenable!,
                             builder: (ctx, show, _) {
                               if (!show) return const SizedBox.shrink();
+                              final bg = isSaved ? const Color(0xFF20252E) : MineTheme.backgroundDark;
                               return Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                                padding: const EdgeInsets.only(left: 26, right: 4, top: 1, bottom: 1),
                                 decoration: BoxDecoration(
-                                  color: (isSaved ? const Color(0xFF20252E) : MineTheme.backgroundDark)
-                                      .withAlpha(235),
-                                  borderRadius: BorderRadius.circular(4),
+                                  gradient: LinearGradient(
+                                    begin: Alignment.centerLeft,
+                                    end: Alignment.centerRight,
+                                    colors: [
+                                      bg.withAlpha(0),
+                                      bg.withAlpha(220),
+                                      bg,
+                                    ],
+                                    stops: const [0.0, 0.35, 0.55],
+                                  ),
                                 ),
                                 child: Text(
                                   DateFormatter.formatBubbleTime(message.timestamp, ctx),
@@ -391,29 +400,17 @@ class MessageBubble extends StatelessWidget {
     }
   }
 
-  void _showDeleteDialog(BuildContext context) {
-    showDialog(
+  Future<void> _showDeleteDialog(BuildContext context) async {
+    final confirmed = await showMineConfirmSheet(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: MineTheme.surfaceDark,
-        title: const Text('Delete Message?'),
-        content: const Text('This will delete the message from your local device database.'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel', style: TextStyle(color: MineTheme.textMuted)),
-          ),
-          FilledButton(
-            onPressed: () {
-              Navigator.pop(ctx);
-              onDelete?.call();
-            },
-            style: FilledButton.styleFrom(backgroundColor: Colors.redAccent),
-            child: const Text('Delete'),
-          ),
-        ],
-      ),
+      title: 'Delete Message?',
+      message: 'This will delete the message from your device.',
+      confirmLabel: 'Delete',
+      icon: Icons.delete_outline_rounded,
     );
+    if (confirmed) {
+      onDelete?.call();
+    }
   }
 
   Widget _buildMessageTextWithSpacer(BuildContext context, String content, double spacerWidth) {
@@ -741,37 +738,6 @@ class _InlineMediaContentState extends State<_InlineMediaContent> {
 
             // Center Status Overlay (Uploading progress / Video Play button)
             _buildCenterOverlay(isVideo: isVideo),
-
-            // Timestamp Overlay when there is NO caption
-            if (!widget.hasCaption)
-              Positioned(
-                bottom: 5,
-                right: 5,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: Colors.black.withAlpha(140),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        DateFormatter.formatBubbleTime(widget.message.timestamp, context),
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 10,
-                          fontWeight: FontWeight.w500,
-                        ),
-                      ),
-                      if (widget.isMe) ...[
-                        const SizedBox(width: 3),
-                        _buildOverlayStatusIcon(widget.message.status),
-                      ],
-                    ],
-                  ),
-                ),
-              ),
           ],
         ),
       );
@@ -917,25 +883,6 @@ class _InlineMediaContentState extends State<_InlineMediaContent> {
         size: 38,
       ),
     );
-  }
-
-  Widget _buildOverlayStatusIcon(MessageStatus status) {
-    switch (status) {
-      case MessageStatus.pending:
-        return const Icon(
-          Icons.access_time_rounded,
-          size: 11,
-          color: Colors.white70,
-        );
-      case MessageStatus.sent:
-        return const Icon(Icons.check, size: 12, color: Colors.white70);
-      case MessageStatus.delivered:
-        return const Icon(Icons.done_all, size: 13, color: Colors.white70);
-      case MessageStatus.read:
-        return const Icon(Icons.done_all, size: 13, color: MineTheme.tickBlue);
-      case MessageStatus.failed:
-        return const Icon(Icons.error_outline, size: 11, color: Colors.redAccent);
-    }
   }
 }
 

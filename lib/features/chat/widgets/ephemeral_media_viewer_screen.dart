@@ -709,13 +709,13 @@ class _MediaSlideItemState extends State<_MediaSlideItem> with TickerProviderSta
 
     _videoController?.removeListener(_onVideoUpdate);
     _videoController?.dispose();
-    if (!kIsWeb && _tempVideoFile != null && _tempVideoFile!.existsSync()) {
-      if (_tempVideoFile!.path.contains('ephemeral_') || _tempVideoFile!.path.contains('temp_')) {
-        try {
-          _tempVideoFile!.deleteSync();
-        } catch (_) {}
+      if (!kIsWeb && _tempVideoFile != null && _tempVideoFile!.existsSync()) {
+        if (_tempVideoFile!.path.contains('ephemeral_')) {
+          try {
+            _tempVideoFile!.deleteSync();
+          } catch (_) {}
+        }
       }
-    }
     super.dispose();
   }
 
@@ -837,7 +837,7 @@ class _MediaSlideItemState extends State<_MediaSlideItem> with TickerProviderSta
       } else {
         final cachedFile = await VideoThumbnailManager.getOrCreateVideoFile(_mediaBytes!);
         if (cachedFile != null && cachedFile.existsSync()) {
-          _tempVideoFile = cachedFile;
+          // Do not assign _tempVideoFile here so shared cached video is never deleted on dispose
           _videoController = VideoPlayerController.file(cachedFile);
         } else {
           final tempDir = await getTemporaryDirectory();

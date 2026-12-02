@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 import '../../app/theme.dart';
@@ -17,12 +17,10 @@ import '../../services/connection_manager/peer_connection_state.dart';
 import '../../services/media/ephemeral_media_service.dart';
 import '../../services/media/video_thumbnail_manager.dart';
 import '../contacts/nickname_edit_dialog.dart';
-import 'widgets/chat_doodle_painter.dart';
 import 'widgets/chat_input_bar.dart';
 import 'widgets/ephemeral_media_viewer_screen.dart';
 import 'widgets/media_send_preview_screen.dart';
 import 'widgets/message_bubble.dart';
-import 'widgets/save_history_icon_button.dart';
 import 'widgets/swipe_to_reply.dart';
 import 'widgets/whatsapp_camera_screen.dart';
 
@@ -30,7 +28,6 @@ class ChatConversationScreen extends StatefulWidget {
   final ContactModel contact;
   final ConversationModel conversation;
   final List<MessageModel>? initialMessages;
-  final bool? initialSaveHistory;
   final List<MediaPreviewItem>? pendingSharedMedia;
   final String? pendingSharedCaption;
 
@@ -39,7 +36,6 @@ class ChatConversationScreen extends StatefulWidget {
     required this.contact,
     required this.conversation,
     this.initialMessages,
-    this.initialSaveHistory,
     this.pendingSharedMedia,
     this.pendingSharedCaption,
   });
@@ -53,14 +49,28 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> with Wi
   final List<MessageModel> _messages = [];
   late final ScrollController _scrollController = ScrollController(initialScrollOffset: 999999.0);
   final GlobalKey<ChatInputBarState> _inputKey = GlobalKey<ChatInputBarState>();
-  bool _saveHistory = false;
   MessageModel? _replyingTo;
   StreamSubscription? _messageSub;
   StreamSubscription? _receiptSub;
   StreamSubscription? _readReceiptSub;
-  StreamSubscription? _historyToggleSub;
   Timer? _presenceTimer;
+  Timer? _timestampHideTimer;
+  final ValueNotifier<bool> _showTimestampsNotifier = ValueNotifier<bool>(false);
   double _lastBottomInset = 0.0;
+
+  void _revealTimestampsTemporarily({bool autoHide = false}) {
+    _timestampHideTimer?.cancel();
+    if (!_showTimestampsNotifier.value) {
+      _showTimestampsNotifier.value = true;
+    }
+    if (autoHide) {
+      _timestampHideTimer = Timer(const Duration(milliseconds: 1400), () {
+        if (mounted && _showTimestampsNotifier.value) {
+          _showTimestampsNotifier.value = false;
+        }
+      });
+    }
+  }
 
   @override
   void initState() {
@@ -68,19 +78,6 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> with Wi
     WidgetsBinding.instance.addObserver(this);
     _lastBottomInset = WidgetsBinding.instance.platformDispatcher.views.firstOrNull?.viewInsets.bottom ?? 0.0;
     _currentContact = widget.contact;
-    if (widget.initialSaveHistory != null) {
-      _saveHistory = widget.initialSaveHistory!;
-      if (widget.initialSaveHistory == true) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!mounted) return;
-          final connManager = context.read<ConnectionManager>();
-          connManager.sendHistoryToggle(
-            contact: _currentContact,
-            saveHistory: true,
-          );
-        });
-      }
-    }
     if (widget.initialMessages != null && widget.initialMessages!.isNotEmpty) {
       _messages.addAll(widget.initialMessages!);
     }
@@ -154,39 +151,7 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> with Wi
           }
         });
       });
-
-      _historyToggleSub = connManager.onHistoryToggleReceived.listen((event) {
-        if (event.peerDeviceId.trim().toUpperCase() == _currentContact.peerDeviceId.trim().toUpperCase()) {
-          if (mounted) {
-            setState(() {
-              _saveHistory = event.saveHistory;
-            });
-            _insertSystemEvent(
-              event.saveHistory
-                  ? '${_currentContact.nickname} turned off temporary chat'
-                  : '${_currentContact.nickname} turned on temporary chat',
-            );
-          }
-        }
-      });
     });
-  }
-
-  void _insertSystemEvent(String text) {
-    final sysMsg = MessageModel(
-      id: 'sys_${DateTime.now().millisecondsSinceEpoch}',
-      conversationId: widget.conversation.id,
-      senderId: 'system',
-      ciphertext: '',
-      timestamp: DateTime.now(),
-      status: MessageStatus.delivered,
-      messageType: MessageType.system,
-      decryptedContent: text,
-    );
-    setState(() {
-      _messages.add(sysMsg);
-    });
-    _scrollToBottom(animate: true);
   }
 
   @override
@@ -216,18 +181,17 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> with Wi
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _presenceTimer?.cancel();
+    _timestampHideTimer?.cancel();
+    _showTimestampsNotifier.dispose();
     _messageSub?.cancel();
     _receiptSub?.cancel();
     _readReceiptSub?.cancel();
-    _historyToggleSub?.cancel();
     _scrollController.dispose();
-    if (!_saveHistory) {
-      _chatRepo?.clearTransientMessages(widget.conversation.id);
-      try {
-        final connManager = context.read<ConnectionManager>();
-        connManager.ephemeralMediaService.clearTransientCache();
-      } catch (_) {}
-    }
+    _chatRepo?.clearTransientMessages(widget.conversation.id);
+    try {
+      final connManager = context.read<ConnectionManager>();
+      connManager.ephemeralMediaService.clearTransientCache();
+    } catch (_) {}
     super.dispose();
   }
 
@@ -239,6 +203,7 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> with Wi
 
     // Decrypt all messages for display & pre-warm media bytes in RAM cache in parallel
     await Future.wait(msgs.map((m) async {
+      m.isSaved = true;
       await connManager.decryptMessageContent(m, _currentContact);
       if (m.messageType == MessageType.image || m.messageType == MessageType.video) {
         final payload = EphemeralMediaPayload.tryParse(m.decryptedContent ?? '');
@@ -340,7 +305,7 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> with Wi
       contact: _currentContact,
       conversation: widget.conversation,
       text: text,
-      saveHistory: _saveHistory,
+      saveHistory: false,
       replyTo: replyTo,
       replySenderName: replySenderName,
     );
@@ -409,7 +374,7 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> with Wi
           rawBytes: finalBytes,
           mediaType: actualIsVideo ? 'video' : 'photo',
           caption: itemCaption,
-          saveHistory: _saveHistory,
+          saveHistory: false,
           replyTo: (i == 0) ? replyTo : null,
           replySenderName: (i == 0) ? replySenderName : null,
           customMessageId: tempMessageId,
@@ -707,6 +672,20 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> with Wi
     }
   }
 
+  Future<void> _toggleSaveMessage(MessageModel msg) async {
+    HapticFeedback.selectionClick();
+    final chatRepo = context.read<ChatRepository>();
+    final nextSaved = !msg.isSaved;
+    setState(() {
+      msg.isSaved = nextSaved;
+    });
+    if (nextSaved) {
+      await chatRepo.saveMessage(msg);
+    } else {
+      await chatRepo.deleteMessage(msg.id);
+    }
+  }
+
   Future<void> _deleteMessage(MessageModel msg) async {
     final chatRepo = context.read<ChatRepository>();
     final connManager = context.read<ConnectionManager>();
@@ -809,59 +788,31 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> with Wi
         elevation: 0,
         scrolledUnderElevation: 0,
         titleSpacing: 0,
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(1.0),
+          child: Container(
+            height: 1.0,
+            color: Colors.white.withAlpha(28),
+          ),
+        ),
         title: Row(
           children: [
             UserAvatar(
               nameOrId: _currentContact.nickname.isNotEmpty ? _currentContact.nickname : _currentContact.id,
               radius: 19,
+              isOnline: peerState == PeerConnectionState.online,
             ),
             const SizedBox(width: 10),
             Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    _currentContact.nickname,
-                    style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: MineTheme.textLight),
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  const SizedBox(height: 1),
-                  Text(
-                    peerState == PeerConnectionState.online ? 'online' : 'offline',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: peerState == PeerConnectionState.online
-                          ? MineTheme.accentGreen
-                          : MineTheme.textMuted,
-                    ),
-                  ),
-                ],
+              child: Text(
+                _currentContact.nickname,
+                style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: MineTheme.textLight),
+                overflow: TextOverflow.ellipsis,
               ),
             ),
           ],
         ),
         actions: [
-          SaveHistoryIconButton(
-            isSaved: _saveHistory,
-            onTap: () {
-              final newState = !_saveHistory;
-              setState(() {
-                _saveHistory = newState;
-              });
-              final connManager = context.read<ConnectionManager>();
-              connManager.sendHistoryToggle(
-                contact: _currentContact,
-                saveHistory: newState,
-              );
-              _insertSystemEvent(
-                newState
-                    ? 'You turned off temporary chat'
-                    : 'You turned on temporary chat',
-              );
-            },
-          ),
-          const SizedBox(width: 2),
           PopupMenuButton<String>(
             color: MineTheme.surfaceDark,
             icon: const Icon(Icons.more_vert, color: MineTheme.textLight),
@@ -923,37 +874,34 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> with Wi
       body: Stack(
         fit: StackFit.expand,
         children: [
-          // Dark Background
+          // Clean, simple flat dark surface (Snapchat style)
           Container(
             color: MineTheme.backgroundDark,
-          ),
-          // WhatsApp Doodle Texture Wallpaper
-          const RepaintBoundary(
-            child: CustomPaint(
-              painter: ChatDoodlePainter(),
-              size: Size.infinite,
-            ),
           ),
           // Chat Content
           Column(
             children: [
               // Messages list with scrollable encryption note at the top
               Expanded(
-                child: GestureDetector(
-                  behavior: HitTestBehavior.translucent,
-                  onTap: () {
-                    FocusScope.of(context).unfocus();
-                    _inputKey.currentState?.hideEmoji();
-                  },
-                  child: _messages.isEmpty
-                      ? ListView(
+                child: Listener(
+                  onPointerDown: (_) => _revealTimestampsTemporarily(),
+                  onPointerMove: (_) => _revealTimestampsTemporarily(),
+                  onPointerUp: (_) => _revealTimestampsTemporarily(autoHide: true),
+                  onPointerCancel: (_) => _revealTimestampsTemporarily(autoHide: true),
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.translucent,
+                    onTap: () {
+                      FocusScope.of(context).unfocus();
+                      _inputKey.currentState?.hideEmoji();
+                    },
+                    child: _messages.isEmpty
+                        ? ListView(
                               controller: _scrollController,
                               keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
                               padding: const EdgeInsets.symmetric(vertical: 8),
-                              children: [
-                                _buildEncryptionNote(),
-                                const SizedBox(height: 40),
-                                const Center(
+                              children: const [
+                                SizedBox(height: 60),
+                                Center(
                                   child: Text(
                                     'No messages yet.\nStart the conversation!',
                                     textAlign: TextAlign.center,
@@ -965,21 +913,26 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> with Wi
                           : ListView.builder(
                               controller: _scrollController,
                               keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-                              itemCount: _messages.length + 1,
+                              itemCount: _messages.length,
                               padding: const EdgeInsets.symmetric(vertical: 8),
-                              itemBuilder: (context, index) {
-                                if (index == 0) {
-                                  return _buildEncryptionNote();
-                                }
-                                final msgIndex = index - 1;
+                              itemBuilder: (context, msgIndex) {
                                 final msg = _messages[msgIndex];
                                 final isMe = msg.senderId != _currentContact.peerDeviceId;
                                 final bool showDateBadge = msgIndex == 0 ||
                                     _isDifferentDay(_messages[msgIndex - 1].timestamp, msg.timestamp);
+                                final prevMsg = msgIndex > 0 ? _messages[msgIndex - 1] : null;
+                                final bool showSenderHeader = prevMsg == null ||
+                                    prevMsg.messageType == MessageType.system ||
+                                    showDateBadge ||
+                                    (prevMsg.senderId != _currentContact.peerDeviceId) != isMe;
 
                                 final bubble = MessageBubble(
                                   message: msg,
                                   isMe: isMe,
+                                  senderName: isMe ? 'ME' : _currentContact.nickname,
+                                  showSenderHeader: showSenderHeader,
+                                  showTimestampListenable: _showTimestampsNotifier,
+                                  onToggleSave: () => _toggleSaveMessage(msg),
                                   onDelete: () => _deleteMessage(msg),
                                   onOpenMedia: _handleOpenMedia,
                                   onReplyTap: _scrollToMessage,
@@ -1005,8 +958,9 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> with Wi
                                 return wrappedBubble;
                               },
                             ),
+                    ),
+                  ),
                 ),
-              ),
 
               // Bottom input bar
               ChatInputBar(
@@ -1058,33 +1012,6 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> with Wi
             fontSize: 11.5,
             fontWeight: FontWeight.w500,
           ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildEncryptionNote() {
-    return Center(
-      child: Container(
-        margin: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-        decoration: BoxDecoration(
-          color: const Color(0xFF182229).withAlpha(220),
-          borderRadius: BorderRadius.circular(10),
-        ),
-        child: const Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.lock_rounded, size: 13, color: Color(0xFFFFD279)),
-            SizedBox(width: 8),
-            Flexible(
-              child: Text(
-                'Messages are end-to-end encrypted. No one outside of this chat can read them.',
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 11, color: Color(0xFFFFD279)),
-              ),
-            ),
-          ],
         ),
       ),
     );

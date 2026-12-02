@@ -8,7 +8,6 @@ import '../../data/repositories/chat_repository.dart';
 import '../../data/repositories/contact_repository.dart';
 import 'chat_conversation_screen.dart';
 import 'widgets/media_send_preview_screen.dart';
-import 'widgets/save_history_icon_button.dart';
 
 class ShareTargetSelectScreen extends StatefulWidget {
   final List<MediaPreviewItem> sharedMediaItems;
@@ -25,7 +24,6 @@ class ShareTargetSelectScreen extends StatefulWidget {
 class _ShareTargetSelectScreenState extends State<ShareTargetSelectScreen> {
   List<ContactModel> _contacts = [];
   bool _isLoading = true;
-  bool _saveHistory = false;
   String _searchQuery = '';
   final TextEditingController _searchController = TextEditingController();
 
@@ -91,7 +89,6 @@ class _ShareTargetSelectScreenState extends State<ShareTargetSelectScreen> {
                   contact: contact,
                   conversation: conversation,
                   initialMessages: msgs,
-                  initialSaveHistory: _saveHistory,
                   pendingSharedMedia: itemsToSend,
                   pendingSharedCaption: result.caption,
                 ),
@@ -139,17 +136,6 @@ class _ShareTargetSelectScreenState extends State<ShareTargetSelectScreen> {
             ),
           ],
         ),
-        actions: [
-          SaveHistoryIconButton(
-            isSaved: _saveHistory,
-            onTap: () {
-              setState(() {
-                _saveHistory = !_saveHistory;
-              });
-            },
-          ),
-          const SizedBox(width: 8),
-        ],
       ),
       body: Column(
         children: [

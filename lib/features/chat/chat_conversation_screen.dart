@@ -1,9 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
+import 'package:share_plus/share_plus.dart';
 import '../../app/theme.dart';
 import '../../core/utils/avatar_colors.dart';
 import '../../core/utils/confirm_bottom_sheet.dart';
@@ -56,6 +60,8 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> with Wi
   StreamSubscription? _readReceiptSub;
   Timer? _presenceTimer;
   Timer? _timestampHideTimer;
+  Timer? _highlightTimer;
+  String? _highlightedMessageId;
   final ValueNotifier<bool> _showTimestampsNotifier = ValueNotifier<bool>(false);
   double _lastBottomInset = 0.0;
 
@@ -183,6 +189,7 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> with Wi
     WidgetsBinding.instance.removeObserver(this);
     _presenceTimer?.cancel();
     _timestampHideTimer?.cancel();
+    _highlightTimer?.cancel();
     _showTimestampsNotifier.dispose();
     _messageSub?.cancel();
     _receiptSub?.cancel();
@@ -282,7 +289,36 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> with Wi
         duration: const Duration(milliseconds: 300),
         curve: Curves.easeOutCubic,
       );
+      _highlightTimer?.cancel();
+      setState(() => _highlightedMessageId = messageId);
+      _highlightTimer = Timer(const Duration(milliseconds: 1600), () {
+        if (mounted && _highlightedMessageId == messageId) {
+          setState(() => _highlightedMessageId = null);
+        }
+      });
     }
+  }
+
+  Uint8List? _resolveReplyThumbnailBytes(MessageModel msg, ConnectionManager connManager) {
+    final replyId = msg.replyToMessageId;
+    if (replyId == null || replyId.isEmpty) return null;
+    if (msg.replyMediaType != 'photo' && msg.replyMediaType != 'image' && msg.replyMediaType != 'video') {
+      return null;
+    }
+
+    final targetIndex = _messages.indexWhere((m) => m.id == replyId);
+    if (targetIndex == -1) return null;
+    final target = _messages[targetIndex];
+    final payload = EphemeralMediaPayload.tryParse(target.decryptedContent ?? '');
+    final cacheKey = (payload?.mediaKeyBase64.isNotEmpty == true) ? payload!.mediaKeyBase64 : target.id;
+    final cached = connManager.ephemeralMediaService.getCachedMedia(cacheKey) ??
+        connManager.ephemeralMediaService.getCachedMedia(target.id) ??
+        (payload?.url.isNotEmpty == true ? connManager.ephemeralMediaService.getCachedMedia(payload!.url) : null);
+
+    if (msg.replyMediaType == 'video') {
+      return VideoThumbnailManager.getPersistentThumbnail(target.id, cached);
+    }
+    return cached;
   }
 
   Future<void> _handleSendMessage(String text) async {
@@ -673,6 +709,67 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> with Wi
     }
   }
 
+  Future<void> _saveMediaToGallery(MessageModel msg) async {
+    final connManager = context.read<ConnectionManager>();
+    final mediaService = connManager.ephemeralMediaService;
+    final payload = EphemeralMediaPayload.tryParse(msg.decryptedContent ?? '');
+    final cacheKey = (payload?.mediaKeyBase64.isNotEmpty == true) ? payload!.mediaKeyBase64 : msg.id;
+
+    Uint8List? bytes = mediaService.getCachedMedia(cacheKey) ??
+        mediaService.getCachedMedia(msg.id) ??
+        (payload?.url.isNotEmpty == true ? mediaService.getCachedMedia(payload!.url) : null);
+
+    bytes ??= await mediaService.getCachedMediaAsync(cacheKey);
+    if (bytes == null && payload != null) {
+      bytes = await mediaService.getOrDownloadMedia(payload, messageId: msg.id);
+    }
+
+    if (bytes == null || bytes.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Media not available yet'), behavior: SnackBarBehavior.floating),
+        );
+      }
+      return;
+    }
+
+    final isVideo = msg.messageType == MessageType.video || payload?.mediaType == 'video';
+    final ext = isVideo ? 'mp4' : 'jpg';
+    final fileName = 'Mine_${DateTime.now().millisecondsSinceEpoch}.$ext';
+
+    if (!kIsWeb && Platform.isAndroid) {
+      try {
+        final folder = isVideo ? 'Movies/Mine' : 'Pictures/Mine';
+        final targetDir = Directory('/storage/emulated/0/$folder');
+        if (!targetDir.existsSync()) {
+          targetDir.createSync(recursive: true);
+        }
+        final outFile = File('${targetDir.path}/$fileName');
+        await outFile.writeAsBytes(bytes, flush: true);
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Saved to $folder'), behavior: SnackBarBehavior.floating),
+          );
+        }
+        return;
+      } catch (_) {}
+    }
+
+    // Fallback: write to temp and open system share/save sheet
+    try {
+      final tempDir = await getTemporaryDirectory();
+      final tempFile = File('${tempDir.path}/$fileName');
+      await tempFile.writeAsBytes(bytes, flush: true);
+      await SharePlus.instance.share(ShareParams(files: [XFile(tempFile.path)]));
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not save media'), behavior: SnackBarBehavior.floating),
+        );
+      }
+    }
+  }
+
   Future<void> _toggleSaveMessage(MessageModel msg) async {
     HapticFeedback.selectionClick();
     final chatRepo = context.read<ChatRepository>();
@@ -892,7 +989,14 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> with Wi
                                   senderName: isMe ? 'ME' : _currentContact.nickname,
                                   showSenderHeader: showSenderHeader,
                                   showTimestampListenable: _showTimestampsNotifier,
+                                  replyThumbnailBytes: _resolveReplyThumbnailBytes(msg, connManager),
+                                  isHighlighted: _highlightedMessageId == msg.id,
                                   onToggleSave: () => _toggleSaveMessage(msg),
+                                  onSaveToGallery: (msg.messageType == MessageType.image ||
+                                          msg.messageType == MessageType.video)
+                                      ? () => _saveMediaToGallery(msg)
+                                      : null,
+                                  onReply: () => _handleReply(msg),
                                   onDelete: () => _deleteMessage(msg),
                                   onOpenMedia: _handleOpenMedia,
                                   onReplyTap: _scrollToMessage,

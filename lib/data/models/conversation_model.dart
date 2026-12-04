@@ -8,6 +8,7 @@ class ConversationModel {
   final DateTime createdAt;
   final DateTime updatedAt;
   final DateTime? lastMessageAt;
+  final bool isRequest;
 
   // Joined/transient fields for UI rendering
   ContactModel? contact;
@@ -22,6 +23,7 @@ class ConversationModel {
     required this.createdAt,
     required this.updatedAt,
     this.lastMessageAt,
+    this.isRequest = false,
     this.contact,
     this.lastMessageSnippet,
     this.unreadCount = 0,
@@ -36,6 +38,7 @@ class ConversationModel {
       'created_at': createdAt.toIso8601String(),
       'updated_at': updatedAt.toIso8601String(),
       'last_message_at': lastMessageAt?.toIso8601String(),
+      'is_request': isRequest ? 1 : 0,
     };
   }
 
@@ -48,6 +51,7 @@ class ConversationModel {
       lastMessageAt: map['last_message_at'] != null
           ? DateTime.parse(map['last_message_at'] as String)
           : null,
+      isRequest: ((map['is_request'] as num?)?.toInt() ?? 0) == 1,
     );
   }
 }

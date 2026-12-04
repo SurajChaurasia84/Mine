@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:video_player/video_player.dart';
@@ -21,7 +22,11 @@ class MessageBubble extends StatelessWidget {
   final String senderName;
   final bool showSenderHeader;
   final ValueListenable<bool>? showTimestampListenable;
+  final Uint8List? replyThumbnailBytes;
+  final bool isHighlighted;
   final VoidCallback? onToggleSave;
+  final VoidCallback? onSaveToGallery;
+  final VoidCallback? onReply;
   final VoidCallback? onDelete;
   final Function(MessageModel message, Uint8List rawBytes)? onOpenMedia;
   final Function(String messageId)? onReplyTap;
@@ -33,7 +38,11 @@ class MessageBubble extends StatelessWidget {
     this.senderName = '',
     this.showSenderHeader = true,
     this.showTimestampListenable,
+    this.replyThumbnailBytes,
+    this.isHighlighted = false,
     this.onToggleSave,
+    this.onSaveToGallery,
+    this.onReply,
     this.onDelete,
     this.onOpenMedia,
     this.onReplyTap,
@@ -84,10 +93,12 @@ class MessageBubble extends StatelessWidget {
     final isSaved = message.isSaved;
     final barColor = _snapAccent;
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: [
+    return _HighlightBlinkWrapper(
+      isHighlighted: isHighlighted,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
         if (showSenderHeader)
           Padding(
             padding: const EdgeInsets.only(left: 12, right: 12, top: 8, bottom: 2),
@@ -105,9 +116,8 @@ class MessageBubble extends StatelessWidget {
           behavior: HitTestBehavior.opaque,
           onTap: onToggleSave,
           onLongPress: () {
-            if (onDelete != null) {
-              _showDeleteDialog(context);
-            }
+            HapticFeedback.mediumImpact();
+            _showMessageOptionsSheet(context, isMedia: false, displayContent: displayContent);
           },
           child: Container(
             width: double.infinity,
@@ -185,6 +195,7 @@ class MessageBubble extends StatelessWidget {
           ),
         ),
       ],
+      ),
     );
   }
 
@@ -266,6 +277,20 @@ class MessageBubble extends StatelessWidget {
                   ),
                 ),
               ),
+              if (replyThumbnailBytes != null && replyThumbnailBytes!.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(right: 4, top: 3, bottom: 3),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(5),
+                    child: Image.memory(
+                      replyThumbnailBytes!,
+                      width: 36,
+                      height: 36,
+                      fit: BoxFit.cover,
+                      gaplessPlayback: true,
+                    ),
+                  ),
+                ),
             ],
           ),
         ),
@@ -282,10 +307,12 @@ class MessageBubble extends StatelessWidget {
 
     final bubbleWidth = (MediaQuery.of(context).size.width * 0.68).clamp(220.0, 260.0);
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: [
+    return _HighlightBlinkWrapper(
+      isHighlighted: isHighlighted,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
         if (showSenderHeader)
           Padding(
             padding: const EdgeInsets.only(left: 12, right: 12, top: 8, bottom: 2),
@@ -303,9 +330,8 @@ class MessageBubble extends StatelessWidget {
           behavior: HitTestBehavior.opaque,
           onTap: onToggleSave,
           onLongPress: () {
-            if (onDelete != null) {
-              _showDeleteDialog(context);
-            }
+            HapticFeedback.mediumImpact();
+            _showMessageOptionsSheet(context, isMedia: true, displayContent: caption);
           },
           child: Container(
             width: double.infinity,
@@ -377,6 +403,7 @@ class MessageBubble extends StatelessWidget {
           ),
         ),
       ],
+      ),
     );
   }
 
@@ -400,17 +427,166 @@ class MessageBubble extends StatelessWidget {
     }
   }
 
-  Future<void> _showDeleteDialog(BuildContext context) async {
-    final confirmed = await showMineConfirmSheet(
-      context: context,
-      title: 'Delete Message?',
-      message: 'This will delete the message from your device.',
-      confirmLabel: 'Delete',
-      icon: Icons.delete_outline_rounded,
-    );
-    if (confirmed) {
-      onDelete?.call();
+  String _statusLabel() {
+    if (!isMe) return 'Received';
+    switch (message.status) {
+      case MessageStatus.pending:
+        return 'Sending';
+      case MessageStatus.sent:
+        return 'Sent';
+      case MessageStatus.delivered:
+        return 'Delivered';
+      case MessageStatus.read:
+        return 'Seen';
+      case MessageStatus.failed:
+        return 'Failed';
     }
+  }
+
+  void _showMessageOptionsSheet(
+    BuildContext context, {
+    required bool isMedia,
+    String? displayContent,
+  }) {
+    final timeStr = DateFormatter.formatBubbleTime(message.timestamp, context);
+    final statusText = '${_statusLabel()} • $timeStr';
+
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: mineSheetSurfaceColor,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) {
+        final bottomPadding = MediaQuery.viewPaddingOf(ctx).bottom;
+        return Container(
+          decoration: BoxDecoration(
+            color: mineSheetSurfaceColor,
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+            border: Border(
+              top: BorderSide(color: Colors.white.withAlpha(24), width: 0.8),
+            ),
+          ),
+          padding: EdgeInsets.fromLTRB(12, 12, 12, 16 + bottomPadding),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 38,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: MineTheme.textMuted.withAlpha(85),
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                child: Row(
+                  children: [
+                    if (isMe) ...[
+                      _buildStatusIcon(message.status),
+                      const SizedBox(width: 8),
+                    ] else ...[
+                      Icon(Icons.schedule_rounded, size: 15, color: _snapAccent),
+                      const SizedBox(width: 8),
+                    ],
+                    Text(
+                      statusText,
+                      style: const TextStyle(
+                        color: MineTheme.textMuted,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Divider(height: 12, color: Colors.white.withAlpha(18)),
+              if (onToggleSave != null)
+                ListTile(
+                  leading: Icon(
+                    message.isSaved ? Icons.bookmark_remove_rounded : Icons.bookmark_border_rounded,
+                    color: _snapAccent,
+                  ),
+                  title: Text(
+                    message.isSaved ? 'Unsave in Chat' : 'Save in Chat',
+                    style: const TextStyle(color: MineTheme.textLight, fontWeight: FontWeight.w500),
+                  ),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    onToggleSave?.call();
+                  },
+                ),
+              if (isMedia && onSaveToGallery != null)
+                ListTile(
+                  leading: const Icon(Icons.download_rounded, color: MineTheme.primaryTeal),
+                  title: const Text(
+                    'Save to Gallery',
+                    style: TextStyle(color: MineTheme.textLight, fontWeight: FontWeight.w500),
+                  ),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    onSaveToGallery?.call();
+                  },
+                ),
+              if (!isMedia && displayContent != null && displayContent.isNotEmpty)
+                ListTile(
+                  leading: const Icon(Icons.copy_rounded, color: MineTheme.textLight),
+                  title: const Text(
+                    'Copy',
+                    style: TextStyle(color: MineTheme.textLight, fontWeight: FontWeight.w500),
+                  ),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    Clipboard.setData(ClipboardData(text: displayContent));
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text('Copied to clipboard'),
+                        behavior: SnackBarBehavior.floating,
+                        duration: Duration(seconds: 1),
+                      ),
+                    );
+                  },
+                ),
+              if (onReply != null)
+                ListTile(
+                  leading: const Icon(Icons.reply_rounded, color: MineTheme.textLight),
+                  title: const Text(
+                    'Reply',
+                    style: TextStyle(color: MineTheme.textLight, fontWeight: FontWeight.w500),
+                  ),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    onReply?.call();
+                  },
+                ),
+              if (onDelete != null)
+                ListTile(
+                  leading: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent),
+                  title: const Text(
+                    'Delete',
+                    style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.w500),
+                  ),
+                  onTap: () async {
+                    Navigator.pop(ctx);
+                    final confirmed = await showMineConfirmSheet(
+                      context: context,
+                      title: 'Delete Message?',
+                      message: 'This will delete the message from your device.',
+                      confirmLabel: 'Delete',
+                      icon: Icons.delete_outline_rounded,
+                    );
+                    if (confirmed) {
+                      onDelete?.call();
+                    }
+                  },
+                ),
+            ],
+          ),
+        );
+      },
+    );
   }
 
   Widget _buildMessageTextWithSpacer(BuildContext context, String content, double spacerWidth) {
@@ -1417,6 +1593,80 @@ class MediaUploadCircularProgressBar extends StatelessWidget {
           },
         ),
       ),
+    );
+  }
+}
+
+class _HighlightBlinkWrapper extends StatefulWidget {
+  final bool isHighlighted;
+  final Widget child;
+
+  const _HighlightBlinkWrapper({
+    required this.isHighlighted,
+    required this.child,
+  });
+
+  @override
+  State<_HighlightBlinkWrapper> createState() => _HighlightBlinkWrapperState();
+}
+
+class _HighlightBlinkWrapperState extends State<_HighlightBlinkWrapper> with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1400),
+    );
+    if (widget.isHighlighted) {
+      _controller.forward(from: 0);
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _HighlightBlinkWrapper oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.isHighlighted && !oldWidget.isHighlighted) {
+      _controller.forward(from: 0);
+    } else if (!widget.isHighlighted && oldWidget.isHighlighted) {
+      _controller.reset();
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _controller,
+      builder: (context, child) {
+        if (!widget.isHighlighted && _controller.value == 0) {
+          return child!;
+        }
+        // Two smooth WhatsApp-style highlight pulses over 1.4s
+        final t = _controller.value;
+        double opacity = 0.0;
+        if (t < 0.25) {
+          opacity = t / 0.25;
+        } else if (t < 0.5) {
+          opacity = 1.0 - (t - 0.25) / 0.25;
+        } else if (t < 0.75) {
+          opacity = (t - 0.5) / 0.25;
+        } else {
+          opacity = 1.0 - (t - 0.75) / 0.25;
+        }
+        return Container(
+          color: MineTheme.primaryTeal.withAlpha((opacity.clamp(0.0, 1.0) * 65).round()),
+          child: child,
+        );
+      },
+      child: widget.child,
     );
   }
 }

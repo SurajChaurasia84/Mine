@@ -72,7 +72,10 @@ class ChatRepository {
   }
 
   /// Gets existing conversation for a contact or creates a new one
-  Future<ConversationModel> getOrCreateConversation(String contactId) async {
+  Future<ConversationModel> getOrCreateConversation(
+    String contactId, {
+    bool isRequest = false,
+  }) async {
     final db = await appDatabase.database;
     final maps = await db.query(
       'conversations',
@@ -92,14 +95,46 @@ class ChatRepository {
       createdAt: now,
       updatedAt: now,
       lastMessageAt: null,
+      isRequest: isRequest,
     );
 
     await db.insert('conversations', newConv.toMap());
     return newConv;
   }
 
+  /// Marks a message request conversation as accepted so it moves to Home Chats
+  Future<void> acceptConversationRequest(String conversationId) async {
+    final db = await appDatabase.database;
+    await db.update(
+      'conversations',
+      {'is_request': 0, 'updated_at': DateTime.now().toIso8601String()},
+      where: 'id = ?',
+      whereArgs: [conversationId],
+    );
+  }
+
+  /// Auto-deletes unaccepted requests older than 24 hours
+  Future<void> purgeExpiredRequests() async {
+    final db = await appDatabase.database;
+    final cutoff = DateTime.now().subtract(const Duration(hours: 24)).toIso8601String();
+    final expired = await db.query(
+      'conversations',
+      columns: ['id', 'contact_id'],
+      where: 'is_request = 1 AND created_at < ?',
+      whereArgs: [cutoff],
+    );
+    for (final row in expired) {
+      final convId = row['id'] as String;
+      final contactId = row['contact_id'] as String;
+      _transientMessages.remove(convId);
+      await db.delete('conversations', where: 'id = ?', whereArgs: [convId]);
+      await db.delete('contacts', where: 'id = ?', whereArgs: [contactId]);
+    }
+  }
+
   /// Retrieves all conversations joined with contact details for the chat list
   Future<List<ConversationModel>> getConversations() async {
+    await purgeExpiredRequests();
     final db = await appDatabase.database;
     final results = await db.rawQuery('''
       SELECT 
@@ -108,6 +143,7 @@ class ChatRepository {
         c.created_at AS conv_created_at,
         c.updated_at AS conv_updated_at,
         c.last_message_at,
+        c.is_request,
         ct.peer_device_id,
         ct.peer_identity_public_key,
         ct.peer_dh_public_key,
@@ -149,6 +185,7 @@ class ChatRepository {
         createdAt: DateTime.parse(row['conv_created_at'] as String),
         updatedAt: DateTime.parse(row['conv_updated_at'] as String),
         lastMessageAt: lastAt,
+        isRequest: ((row['is_request'] as num?)?.toInt() ?? 0) == 1,
         contact: contact,
       );
     }).toList();

@@ -1,7 +1,11 @@
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 import '../../../app/theme.dart';
 import '../../../data/models/message_model.dart';
+import '../../../services/connection_manager/connection_manager.dart';
 import '../../../services/media/ephemeral_media_service.dart';
+import '../../../services/media/video_thumbnail_manager.dart';
 import 'emoji_picker_widget.dart';
 
 class ChatInputBar extends StatefulWidget {
@@ -153,19 +157,27 @@ class ChatInputBarState extends State<ChatInputBar> {
 
     final msg = widget.replyMessage!;
     String snippet = msg.decryptedContent ?? '';
+    Uint8List? thumbBytes;
 
-    if (msg.messageType == MessageType.image) {
-      snippet = '📷 Photo';
+    if (msg.messageType == MessageType.image || msg.messageType == MessageType.video) {
+      final isVideo = msg.messageType == MessageType.video;
+      snippet = isVideo ? '🎥 Video' : '📷 Photo';
       final payload = EphemeralMediaPayload.tryParse(msg.decryptedContent ?? '');
       if (payload != null && payload.caption != null && payload.caption!.isNotEmpty) {
-        snippet = '📷 ${payload.caption}';
+        snippet = '${isVideo ? '🎥' : '📷'} ${payload.caption}';
       }
-    } else if (msg.messageType == MessageType.video) {
-      snippet = '🎥 Video';
-      final payload = EphemeralMediaPayload.tryParse(msg.decryptedContent ?? '');
-      if (payload != null && payload.caption != null && payload.caption!.isNotEmpty) {
-        snippet = '🎥 ${payload.caption}';
-      }
+      try {
+        final mediaService = context.read<ConnectionManager>().ephemeralMediaService;
+        final cacheKey = (payload?.mediaKeyBase64.isNotEmpty == true) ? payload!.mediaKeyBase64 : msg.id;
+        final cached = mediaService.getCachedMedia(cacheKey) ??
+            mediaService.getCachedMedia(msg.id) ??
+            (payload?.url.isNotEmpty == true ? mediaService.getCachedMedia(payload!.url) : null);
+        if (isVideo) {
+          thumbBytes = VideoThumbnailManager.getPersistentThumbnail(msg.id, cached);
+        } else {
+          thumbBytes = cached;
+        }
+      } catch (_) {}
     }
 
     return Container(
@@ -224,6 +236,19 @@ class ChatInputBarState extends State<ChatInputBar> {
                   ],
                 ),
               ),
+              if (thumbBytes != null && thumbBytes.isNotEmpty) ...[
+                const SizedBox(width: 8),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(8),
+                  child: Image.memory(
+                    thumbBytes,
+                    width: 38,
+                    height: 38,
+                    fit: BoxFit.cover,
+                    gaplessPlayback: true,
+                  ),
+                ),
+              ],
               IconButton(
                 icon: const Icon(Icons.close_rounded, size: 18, color: Colors.white70),
                 tooltip: 'Cancel reply',

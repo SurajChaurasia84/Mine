@@ -4,6 +4,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
 import '../../app/theme.dart';
 import '../../core/crypto/key_pair_bundle.dart';
+import '../../core/storage/secure_key_store.dart';
 import '../../core/utils/avatar_colors.dart';
 import '../../core/utils/confirm_bottom_sheet.dart';
 import '../../core/utils/date_formatter.dart';
@@ -21,6 +22,7 @@ import '../contacts/add_contact_screen.dart';
 import '../contacts/qr_display_screen.dart';
 import '../settings/settings_screen.dart';
 import 'chat_conversation_screen.dart';
+import 'requests_screen.dart';
 import 'widgets/message_bubble.dart';
 
 class ChatListScreen extends StatefulWidget {
@@ -32,7 +34,7 @@ class ChatListScreen extends StatefulWidget {
   State<ChatListScreen> createState() => _ChatListScreenState();
 }
 
-class _ChatListScreenState extends State<ChatListScreen> {
+class _ChatListScreenState extends State<ChatListScreen> with SingleTickerProviderStateMixin {
   // In-memory cache preserved across widget rebuilds and screen transitions
   static List<ConversationModel> _cachedConversations = [];
   static bool _hasLoadedInitial = false;
@@ -41,11 +43,14 @@ class _ChatListScreenState extends State<ChatListScreen> {
   static final Map<String, bool> _isMeCache = {};
   static final Map<String, int> _unreadCache = {};
 
+  late final TabController _tabController;
   late List<ConversationModel> _conversations;
   late bool _isLoading;
   StreamSubscription? _messageSub;
   StreamSubscription? _receiptSub;
   StreamSubscription? _readReceiptSub;
+  StreamSubscription? _findUsersSub;
+  List<Map<String, String>> _findUsers = [];
   ConnectionManager? _connManager;
   VoidCallback? _connListener;
 
@@ -56,6 +61,14 @@ class _ChatListScreenState extends State<ChatListScreen> {
   @override
   void initState() {
     super.initState();
+    _tabController = TabController(length: 2, vsync: this);
+    _tabController.addListener(() {
+      if (!mounted) return;
+      if (_tabController.index == 1) {
+        _connManager?.subscribeToFind();
+      }
+      setState(() {});
+    });
     _conversations = List.from(_cachedConversations);
     _isLoading = !_hasLoadedInitial && _cachedConversations.isEmpty;
     _loadConversations();
@@ -64,9 +77,23 @@ class _ChatListScreenState extends State<ChatListScreen> {
       if (mounted) setState(() {});
     });
 
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
       _connManager = context.read<ConnectionManager>();
+      final keyStore = context.read<SecureKeyStore>();
+      final discoverable = await keyStore.isDiscoverableInFind();
+      if (!mounted) return;
+      if (discoverable) {
+        _connManager?.syncDiscoverablePresence(true);
+      }
+      setState(() {
+        _findUsers = _connManager?.currentFindUsers ?? [];
+      });
+      _findUsersSub = _connManager?.onFindUsersChanged.listen((users) {
+        if (mounted) {
+          setState(() => _findUsers = users);
+        }
+      });
       _messageSub = _connManager?.onMessageReceived.listen((_) {
         _loadConversations();
       });
@@ -85,6 +112,8 @@ class _ChatListScreenState extends State<ChatListScreen> {
 
   @override
   void dispose() {
+    _tabController.dispose();
+    _findUsersSub?.cancel();
     _messageSub?.cancel();
     _receiptSub?.cancel();
     _readReceiptSub?.cancel();
@@ -280,9 +309,12 @@ class _ChatListScreenState extends State<ChatListScreen> {
     final alreadyExists = detectedDeviceId != null &&
         _conversations.any((c) => c.contact?.peerDeviceId.trim().toUpperCase() == detectedDeviceId);
 
+    final homeConvs = _conversations.where((c) => !c.isRequest).toList();
+    final requestCount = _conversations.where((c) => c.isRequest).length;
+
     final filteredConvs = _searchQuery.isEmpty
-        ? _conversations
-        : _conversations.where((conv) {
+        ? homeConvs
+        : homeConvs.where((conv) {
             final name = conv.contact?.nickname.toLowerCase() ?? '';
             final snippet = conv.lastMessageSnippet?.toLowerCase() ?? '';
             final peerId = conv.contact?.peerDeviceId.toLowerCase() ?? '';
@@ -343,6 +375,44 @@ class _ChatListScreenState extends State<ChatListScreen> {
         ),
         actions: [
           IconButton(
+            tooltip: 'Message Requests',
+            onPressed: () async {
+              await Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const RequestsScreen()),
+              );
+              if (mounted) _loadConversations();
+            },
+            icon: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                const Icon(Icons.inbox_rounded),
+                if (requestCount > 0)
+                  Positioned(
+                    right: -3,
+                    top: -3,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                      constraints: const BoxConstraints(minWidth: 15, minHeight: 15),
+                      decoration: BoxDecoration(
+                        color: MineTheme.accentGreen,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        requestCount > 9 ? '9+' : '$requestCount',
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          color: Color(0xFF00382B),
+                          fontSize: 9.5,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          IconButton(
             icon: const Icon(Icons.qr_code_2),
             tooltip: 'My QR Code',
             onPressed: () {
@@ -381,11 +451,27 @@ class _ChatListScreenState extends State<ChatListScreen> {
             ),
           ),
         ],
+        bottom: TabBar(
+          controller: _tabController,
+          indicatorColor: MineTheme.accentGreen,
+          indicatorWeight: 2.5,
+          labelColor: MineTheme.textLight,
+          unselectedLabelColor: MineTheme.textMuted,
+          dividerColor: Colors.white.withAlpha(18),
+          labelStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+          tabs: const [
+            Tab(text: 'Chats'),
+            Tab(text: 'Discover'),
+          ],
+        ),
       ),
-      body: GestureDetector(
-        behavior: HitTestBehavior.translucent,
-        onTap: () => FocusScope.of(context).unfocus(),
-        child: Column(
+      body: TabBarView(
+        controller: _tabController,
+        children: [
+          GestureDetector(
+            behavior: HitTestBehavior.translucent,
+            onTap: () => FocusScope.of(context).unfocus(),
+            child: Column(
           children: [
             // WhatsApp-style Search Bar Pill
             Padding(
@@ -606,20 +692,122 @@ class _ChatListScreenState extends State<ChatListScreen> {
             ),
           ],
         ),
+          ),
+          _buildFindTab(),
+        ],
       ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: _openAddContactScreen,
-        tooltip: 'Add Contact',
-        backgroundColor: MineTheme.accentGreen,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16),
-        ),
-        child: const Icon(
-          Icons.add_comment_rounded,
-          color: Color(0xFF00382B),
-          size: 24,
+      floatingActionButton: _tabController.index == 0
+          ? FloatingActionButton(
+              onPressed: _openAddContactScreen,
+              tooltip: 'Add Contact',
+              backgroundColor: MineTheme.accentGreen,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: const Icon(
+                Icons.add_comment_rounded,
+                color: Color(0xFF00382B),
+                size: 24,
+              ),
+            )
+          : null,
+    );
+  }
+
+  Future<void> _messageFindUser(Map<String, String> user) async {
+    final deviceId = (user['deviceId'] ?? '').trim().toUpperCase();
+    final name = (user['name'] ?? 'User').trim();
+    final dh = (user['dh'] ?? '').trim();
+    final ik = (user['ik'] ?? '').trim();
+    if (deviceId.isEmpty || dh.isEmpty || ik.isEmpty) return;
+
+    final contactRepo = context.read<ContactRepository>();
+    final chatRepo = context.read<ChatRepository>();
+
+    var contact = await contactRepo.findByPeerDeviceId(deviceId);
+    contact ??= await contactRepo.addContact(
+      peerDeviceId: deviceId,
+      peerIdentityPublicKey: ik,
+      peerDhPublicKey: dh,
+      nickname: name,
+    );
+
+    final conv = await chatRepo.getOrCreateConversation(contact.id);
+    if (!mounted) return;
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ChatConversationScreen(
+          contact: contact!,
+          conversation: conv,
         ),
       ),
+    );
+    if (mounted) {
+      _loadConversations();
+    }
+  }
+
+  Widget _buildFindTab() {
+    if (_findUsers.isEmpty) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.public_rounded, size: 48, color: MineTheme.textMuted.withAlpha(110)),
+            const SizedBox(height: 12),
+            const Text(
+              'No active users right now',
+              style: TextStyle(color: MineTheme.textMuted, fontSize: 15),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return ListView.builder(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      itemCount: _findUsers.length,
+      itemBuilder: (context, index) {
+        final user = _findUsers[index];
+        final deviceId = user['deviceId'] ?? '';
+        final name = (user['name'] ?? '').isNotEmpty ? user['name']! : 'User';
+
+        return ListTile(
+          contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+          leading: UserAvatar(
+            nameOrId: name,
+            colorKey: deviceId,
+            radius: 24,
+            isOnline: true,
+          ),
+          title: Text(
+            name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              color: MineTheme.textLight,
+              fontSize: 16,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          trailing: FilledButton(
+            onPressed: () => _messageFindUser(user),
+            style: FilledButton.styleFrom(
+              backgroundColor: MineTheme.accentGreen,
+              foregroundColor: const Color(0xFF00382B),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(20),
+              ),
+            ),
+            child: const Text(
+              'Message',
+              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+            ),
+          ),
+        );
+      },
     );
   }
 

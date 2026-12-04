@@ -32,13 +32,18 @@ class SignalingClient extends ChangeNotifier {
   final _peerStatusController = StreamController<Map<String, String>>.broadcast();
   final _directoryController = StreamController<Map<String, String>>.broadcast();
   final _rawDirectoryController = StreamController<Map<String, String>>.broadcast();
+  final _findUsersController = StreamController<List<Map<String, String>>>.broadcast();
   final Map<String, Map<String, String>> _directoryCache = {};
+  final Map<String, Map<String, String>> _findUsers = {};
+  bool _findSubscribed = false;
 
   Stream<SignalingEnvelope> get onEnvelopeReceived => _envelopeController.stream;
   Stream<SignalingServerState> get onStateChanged => _stateController.stream;
   Stream<Map<String, String>> get onPeerStatusChanged => _peerStatusController.stream;
   Stream<Map<String, String>> get onDirectoryResolved => _directoryController.stream;
   Stream<Map<String, String>> get onRawDirectoryReceived => _rawDirectoryController.stream;
+  Stream<List<Map<String, String>>> get onFindUsersChanged => _findUsersController.stream;
+  List<Map<String, String>> get currentFindUsers => _findUsers.values.toList();
   SignalingServerState get state => _state;
 
   static const String defaultBroker = 'broker.emqx.io';
@@ -123,6 +128,9 @@ class SignalingClient extends ChangeNotifier {
       for (final peerId in _watchedPeers) {
         client.subscribe('mine/v1/presence/$peerId', MqttQos.atLeastOnce);
       }
+      if (_findSubscribed) {
+        client.subscribe('mine/v1/find/+', MqttQos.atLeastOnce);
+      }
 
       // 4. Listen for incoming broker publications
       client.updates?.listen(
@@ -192,6 +200,36 @@ class SignalingClient extends ChangeNotifier {
       final topic = received.topic;
       final msg = received.payload as MqttPublishMessage;
       final payloadString = _decodePayload(msg);
+
+      if (topic.startsWith('mine/v1/find/')) {
+        final targetId = topic.replaceFirst('mine/v1/find/', '').trim().toUpperCase();
+        if (targetId.isEmpty || targetId == deviceId.trim().toUpperCase()) continue;
+        if (payloadString.isEmpty) {
+          if (_findUsers.remove(targetId) != null) {
+            _findUsersController.add(_findUsers.values.toList());
+          }
+          continue;
+        }
+        try {
+          final map = jsonDecode(payloadString) as Map<String, dynamic>;
+          final status = (map['status'] ?? 'offline').toString();
+          if (status == 'online') {
+            _findUsers[targetId] = {
+              'deviceId': targetId,
+              'name': (map['name'] ?? 'User').toString(),
+              'dh': (map['dh'] ?? '').toString(),
+              'ik': (map['ik'] ?? '').toString(),
+            };
+            // Watch presence so LWT offline clears them from Find too
+            checkPeerStatus(targetId);
+          } else {
+            _findUsers.remove(targetId);
+          }
+          _findUsersController.add(_findUsers.values.toList());
+        } catch (_) {}
+        continue;
+      }
+
       if (payloadString.isEmpty) continue;
 
       if (topic == 'mine/v1/inbox/$deviceId' || topic.startsWith('mine/v1/mailbox/$deviceId/')) {
@@ -219,6 +257,9 @@ class SignalingClient extends ChangeNotifier {
             'targetId': targetId,
             'status': status,
           });
+          if (status != 'online' && _findUsers.remove(targetId) != null) {
+            _findUsersController.add(_findUsers.values.toList());
+          }
         } catch (_) {}
       } else if (topic.startsWith('mine/v1/directory/')) {
         final targetId = topic.replaceFirst('mine/v1/directory/', '').trim().toUpperCase();
@@ -427,9 +468,62 @@ class SignalingClient extends ChangeNotifier {
     }
   }
 
+  void publishFindPresence({
+    required bool enabled,
+    required String name,
+    required String dhPublicKey,
+    required String identityPublicKey,
+  }) {
+    if (_client == null || _state != SignalingServerState.connected) return;
+    final upper = deviceId.trim().toUpperCase();
+    try {
+      final builder = MqttClientPayloadBuilder();
+      if (enabled) {
+        builder.addUTF8String(jsonEncode({
+          'deviceId': upper,
+          'name': name.trim().isNotEmpty ? name.trim() : 'User',
+          'dh': dhPublicKey,
+          'ik': identityPublicKey,
+          'status': 'online',
+        }));
+      } else {
+        builder.addUTF8String('');
+      }
+      _client?.publishMessage(
+        'mine/v1/find/$upper',
+        MqttQos.atLeastOnce,
+        builder.payload!,
+        retain: true,
+      );
+    } catch (_) {}
+  }
+
+  void subscribeToFind() {
+    if (_findSubscribed) return;
+    _findSubscribed = true;
+    if (_state != SignalingServerState.connected || _client == null) return;
+    try {
+      _client?.subscribe('mine/v1/find/+', MqttQos.atLeastOnce);
+    } catch (_) {}
+  }
+
+  void unsubscribeFromFind() {
+    if (!_findSubscribed) return;
+    _findSubscribed = false;
+    try {
+      _client?.unsubscribe('mine/v1/find/+');
+    } catch (_) {}
+  }
+
   void disconnect() {
     _reconnectTimer?.cancel();
     _publishPresence('offline');
+    publishFindPresence(
+      enabled: false,
+      name: '',
+      dhPublicKey: '',
+      identityPublicKey: '',
+    );
     try {
       _client?.disconnect();
     } catch (_) {}
@@ -446,6 +540,7 @@ class SignalingClient extends ChangeNotifier {
     _peerStatusController.close();
     _directoryController.close();
     _rawDirectoryController.close();
+    _findUsersController.close();
     super.dispose();
   }
 }

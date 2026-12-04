@@ -27,6 +27,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _showPasscode = false;
   bool _appLockEnabled = false;
   bool _devicePinEnabled = true;
+  bool _discoverableInFind = false;
 
   @override
   void initState() {
@@ -48,10 +49,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final keyStore = context.read<SecureKeyStore>();
     final lockEnabled = await keyStore.isAppLockEnabled();
     final pinEnabled = await keyStore.isDevicePinEnabled();
+    final discoverable = await keyStore.isDiscoverableInFind();
     if (mounted) {
       setState(() {
         _appLockEnabled = lockEnabled;
         _devicePinEnabled = pinEnabled;
+        _discoverableInFind = discoverable;
       });
     }
   }
@@ -694,6 +697,64 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                 ],
               ),
+            ),
+          ),
+
+          const SizedBox(height: 28),
+
+          // DISCOVERY Section
+          const Padding(
+            padding: EdgeInsets.only(left: 4, bottom: 8),
+            child: Text(
+              'DISCOVERY',
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w700,
+                color: MineTheme.textMuted,
+                letterSpacing: 1.2,
+              ),
+            ),
+          ),
+
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 4),
+            child: Row(
+              children: [
+                const SizedBox(
+                  width: 32,
+                  child: Icon(Icons.public_rounded, size: 24, color: MineTheme.textMuted),
+                ),
+                const SizedBox(width: 14),
+                const Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Show me in Discover',
+                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: MineTheme.textLight),
+                      ),
+                      SizedBox(height: 2),
+                      Text(
+                        'Allow users to find you and send chat requests',
+                        style: TextStyle(fontSize: 12, color: MineTheme.textMuted),
+                      ),
+                    ],
+                  ),
+                ),
+                Switch.adaptive(
+                  value: _discoverableInFind,
+                  activeTrackColor: MineTheme.accentGreen,
+                  onChanged: (val) async {
+                    final keyStore = context.read<SecureKeyStore>();
+                    final connManager = context.read<ConnectionManager>();
+                    await keyStore.setDiscoverableInFind(val);
+                    connManager.syncDiscoverablePresence(val);
+                    if (mounted) {
+                      setState(() => _discoverableInFind = val);
+                    }
+                  },
+                ),
+              ],
             ),
           ),
 

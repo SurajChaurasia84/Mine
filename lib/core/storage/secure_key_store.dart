@@ -17,6 +17,7 @@ class SecureKeyStore {
   static const String _appLockEnabledKey = 'mine_pref_app_lock_enabled_v1';
   static const String _biometricsEnabledKey = 'mine_pref_app_lock_biometrics_v1';
   static const String _devicePinEnabledKey = 'mine_pref_app_lock_device_pin_v1';
+  static const String _discoverableInFindKey = 'mine_pref_discoverable_in_find_v1';
   static final Map<String, String> _webSessionCache = {};
 
   KeyPairBundle? _cachedIdentity;
@@ -25,12 +26,14 @@ class SecureKeyStore {
   bool? _cachedAppLockEnabled;
   bool? _cachedBiometricsEnabled;
   bool? _cachedDevicePinEnabled;
+  bool? _cachedDiscoverableInFind;
 
   String? get cachedDisplayName => _cachedDisplayName;
   String? get cachedPasscode => _cachedPasscode;
   bool? get cachedAppLockEnabled => _cachedAppLockEnabled;
   bool? get cachedBiometricsEnabled => _cachedBiometricsEnabled;
   bool? get cachedDevicePinEnabled => _cachedDevicePinEnabled;
+  bool? get cachedDiscoverableInFind => _cachedDiscoverableInFind;
 
   SecureKeyStore({
     FlutterSecureStorage? storage,
@@ -288,6 +291,28 @@ class SecureKeyStore {
       await _storage.write(key: _devicePinEnabledKey, value: enabled ? 'true' : 'false');
     } catch (e) {
       debugPrint('[SecureKeyStore] Device PIN pref save error: $e');
+    }
+  }
+
+  /// Check if user opted in to appear in the global Find tab (default: false)
+  Future<bool> isDiscoverableInFind() async {
+    if (_cachedDiscoverableInFind != null) return _cachedDiscoverableInFind!;
+    try {
+      final val = await _storage.read(key: _discoverableInFindKey);
+      _cachedDiscoverableInFind = val == 'true';
+    } catch (_) {
+      _cachedDiscoverableInFind = false;
+    }
+    return _cachedDiscoverableInFind!;
+  }
+
+  /// Opt in or out of appearing in the global Find tab
+  Future<void> setDiscoverableInFind(bool enabled) async {
+    _cachedDiscoverableInFind = enabled;
+    try {
+      await _storage.write(key: _discoverableInFindKey, value: enabled ? 'true' : 'false');
+    } catch (e) {
+      debugPrint('[SecureKeyStore] Discoverable pref save error: $e');
     }
   }
 

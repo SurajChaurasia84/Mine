@@ -70,6 +70,9 @@ class AppDatabase {
       await db.execute('ALTER TABLE messages ADD COLUMN is_expired INTEGER DEFAULT 0');
     } catch (_) {}
     try {
+      await db.execute('ALTER TABLE conversations ADD COLUMN is_request INTEGER DEFAULT 0');
+    } catch (_) {}
+    try {
       // Prevent Android SQLite CursorWindow overflow (2MB limit) by sanitizing any legacy raw media blobs stored in messages table
       await db.execute("UPDATE messages SET ciphertext = '{\"type\":\"ephemeral_media\",\"mediaType\":\"photo\",\"caption\":\"\",\"isDirect\":false,\"expired\":true}' WHERE length(ciphertext) > 80000");
     } catch (_) {}
@@ -97,6 +100,7 @@ class AppDatabase {
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
         last_message_at TEXT,
+        is_request INTEGER DEFAULT 0,
         FOREIGN KEY (contact_id) REFERENCES contacts(id) ON DELETE CASCADE
       )
     ''');

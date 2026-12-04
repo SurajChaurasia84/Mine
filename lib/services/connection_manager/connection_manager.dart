@@ -53,6 +53,20 @@ class ConnectionManager extends ChangeNotifier {
   Stream<String> get onDeliveryReceipt => _receiptStreamController.stream;
   Stream<String> get onReadReceipt => _readReceiptStreamController.stream;
   Stream<({String peerDeviceId, bool saveHistory})> get onHistoryToggleReceived => _historyToggleController.stream;
+  Stream<List<Map<String, String>>> get onFindUsersChanged => signalingClient.onFindUsersChanged;
+  List<Map<String, String>> get currentFindUsers => signalingClient.currentFindUsers;
+
+  void syncDiscoverablePresence(bool enabled) {
+    signalingClient.publishFindPresence(
+      enabled: enabled,
+      name: _myDisplayName ?? '',
+      dhPublicKey: myIdentity.dhPublicKeyHex,
+      identityPublicKey: myIdentity.identityPublicKeyHex,
+    );
+  }
+
+  void subscribeToFind() => signalingClient.subscribeToFind();
+  void unsubscribeFromFind() => signalingClient.unsubscribeFromFind();
 
   String? _myDisplayName;
   String? get myDisplayName => _myDisplayName;
@@ -439,6 +453,11 @@ class ConnectionManager extends ChangeNotifier {
     MessageModel? replyTo,
     String? replySenderName,
   }) async {
+    if (conversation.isRequest) {
+      await chatRepository.acceptConversationRequest(conversation.id);
+      notifyListeners();
+    }
+
     // Derive or retrieve shared session key
     final sessionKey = await _getOrDeriveSessionKey(contact);
 
@@ -876,7 +895,7 @@ class ConnectionManager extends ChangeNotifier {
             peerDhPublicKey: envelope.senderDhPublicKey!,
             nickname: 'User $prefix',
           );
-          await chatRepository.getOrCreateConversation(contact.id);
+          await chatRepository.getOrCreateConversation(contact.id, isRequest: true);
           notifyListeners();
         } else {
           debugPrint('[ConnectionManager] Dropping message from unknown/unauthorized sender $senderDeviceId');
